@@ -16,6 +16,9 @@ trap 'rm -rf "$tmp"' EXIT
 # "old coupling ignored" case below controls them fully.
 unset WORKLOG_WORLD KB_WORLD KB_MANIFEST || true
 export WORKLOG_CONFIG="$tmp/none.yaml"
+# HOME changes in several cases, but they all use the same uv dependency cache.
+UV_CACHE_DIR="$(uv cache dir)"
+export UV_CACHE_DIR
 
 # Case 1: git repo, no remote -> project = dir name, world = UNRESOLVED sentinel.
 mkdir -p "$tmp/myproj" && git -C "$tmp/myproj" init -q && git -C "$tmp/myproj" commit -q --allow-empty -m init
@@ -139,10 +142,14 @@ printf 'worlds:\n  - name: [unclosed\n' > "$tmp/garbage.yaml"
 check "unparseable config" "$(cd "$tmp/myproj" && WORKLOG_CONFIG="$tmp/garbage.yaml" WORKLOG_WORLD=E bash "$SCRIPT" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d["world"],d["config"],d["config_error"][:17])')" \
   "E None config unreadable"
 
-# Without PyYAML the config is reported unreadable, never a crash, and the env still works.
-mkdir -p "$tmp/noyaml" && echo 'raise ImportError("stub")' > "$tmp/noyaml/yaml.py"
-check "no PyYAML" "$(cd "$tmp/myproj" && PYTHONPATH="$tmp/noyaml" WORKLOG_WORLD=E bash "$SCRIPT" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d["world"],d["config"],d["config_error"])')" \
-  "E None config unreadable: PyYAML is not installed"
+# On a host without uv or PyYAML, keep the diagnostic but never guess a write path.
+mkdir -p "$tmp/no-uv" "$tmp/noyaml"
+for tool in git dirname python3; do ln -s "$(command -v "$tool")" "$tmp/no-uv/$tool"; done
+printf 'raise ImportError("stub")\n' > "$tmp/noyaml/yaml.py"
+out="$(cd "$tmp/myproj" && PATH="$tmp/no-uv" PYTHONPATH="$tmp/noyaml" WORKLOG_WORLD=E /bin/bash "$SCRIPT" example)"
+check "no PyYAML" "$(printf '%s' "$out" | field config_error)" "config unreadable: PyYAML is not installed"
+check "unreadable config has no write paths" "$(printf '%s' "$out" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d["world"],d["kb_path"],d["tasks_path"],d["record_path"])')" \
+  "E None None None"
 
 # --- Path root: an undeclared repo takes the world whose declared repos it sits under ---
 # Own directory and own config, so the fixtures above do not add roots.
@@ -238,6 +245,11 @@ check "own collection: path root" "$(cd "$own/ws/c" && WORKLOG_CONFIG="$own/conf
   "Gamma path-root GammaKB config GammaKB GammaKB/c/Tasks/t"
 check "own collection: env world" "$(cd "$tmp/other" && WORKLOG_CONFIG="$own/config.yaml" WORKLOG_WORLD=Gamma bash "$SCRIPT" t | oc)" \
   "Gamma env GammaKB config GammaKB GammaKB/other/Tasks/t"
+# A workspace may have its own Python without PyYAML; it is not the plugin runtime.
+uv venv "$tmp/bare" >/dev/null
+check "caller Python has no PyYAML" "$(PATH="$tmp/bare/bin:$PATH" python3 -c 'import importlib.util; print(importlib.util.find_spec("yaml"))')" "None"
+out="$(cd "$own/ws" && PATH="$tmp/bare/bin:$PATH" VIRTUAL_ENV="$tmp/bare" WORKLOG_CONFIG="$own/config.yaml" WORKLOG_WORLD=Gamma bash "$SCRIPT" example)"
+check "resolver owns its YAML dependency" "$(printf '%s' "$out" | field record_path)" "GammaKB/workspace/Tasks/example"
 check "world without collection keeps the root" "$(cd "$tmp/myproj" && WORKLOG_CONFIG="$own/config.yaml" bash "$SCRIPT" t | oc)" \
   "Delta config RootKB config None RootKB/Delta/pd/Tasks/t"
 check "world collections listed" "$(cd "$tmp/myproj" && WORKLOG_CONFIG="$own/config.yaml" bash "$SCRIPT" | python3 -c 'import sys,json;print(json.load(sys.stdin)["world_collections"])')" \

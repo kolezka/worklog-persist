@@ -55,7 +55,9 @@ or raw MCP payloads.
 ## Identity and world resolution
 
 Run `bash ${CLAUDE_PLUGIN_ROOT}/scripts/resolve-context.sh [task-slug]`. It prints
-JSON. Use its paths as given; never rebuild them by hand.
+JSON. Use its paths as given; never rebuild them by hand. If the resolver fails,
+or `config_error` reports an unreadable or malformed config, stop before writing
+and report the error. A world name without a path is not a write destination.
 
 | Field | Meaning |
 |---|---|

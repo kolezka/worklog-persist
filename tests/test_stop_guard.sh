@@ -362,6 +362,11 @@ check "SHIP_RE: vercel deploy" "$(commit_re 'vercel deploy --prod')" "True"
 check "SHIP_RE: searching for the word deploy" "$(commit_re 'rg -n deploy docs')" "False"
 check "SHIP_RE: git log" "$(commit_re 'git log --oneline')" "False"
 
+printf 'worlds: [unclosed\n' > "$tmp/unreadable.yaml"
+out="$(WORKLOG_CONFIG="$tmp/unreadable.yaml" WORKLOG_WORLD=Example run_guard "$t_commit" false "bad-config")"
+check "unreadable config: explain before writing, never claim a path" \
+  "$(printf '%s' "$out" | python3 -c 'import json,sys; r=json.load(sys.stdin)["reason"]; print("config unreadable" in r and "tasks path" not in r and "/setup" not in r)')" "True"
+
 # Case: resolve-context.sh failing outright (not just returning UNRESOLVED) still
 # blocks, with a generic reason that makes no world claim. Uses a copy of scripts/
 # with a broken resolve-context.sh; everything else (persistence-state.sh, the

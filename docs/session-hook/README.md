@@ -1,7 +1,7 @@
 ---
 block: session-hook
 doc: README
-verified_against: e7995df
+verified_against: dde68bc
 verified_on: 2026-11-20
 owns: [hooks/, types/, scripts/session-start.sh, scripts/persistence-state.sh, scripts/stop-guard.sh, scripts/stop_guard.py]
 depends_on: [packaging, persistence-protocol]

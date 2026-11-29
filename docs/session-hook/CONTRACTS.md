@@ -1,7 +1,7 @@
 ---
 block: session-hook
 doc: CONTRACTS
-verified_against: e7995df
+verified_against: dde68bc
 verified_on: 2026-11-20
 ---
 
@@ -244,9 +244,12 @@ enforcement: `tests/test_stop_guard.sh::"one edit: silent"`,
 a resolved repo, notes when the world came from path root, points an
 `UNRESOLVED` repo to the onboarding flow
 (`scripts/stop_guard.py::"Run the onboarding flow"`), and makes no world claim
-when the resolver itself failed `[verified]`.
+when the resolver itself failed `[verified]`. An unreadable or malformed config
+takes precedence over the world: the prompt asks for config repair, not a write
+to a guessed path or onboarding [verified].
 
-enforcement: `tests/test_stop_guard.sh::"unresolved: reason points to /setup"`
+enforcement: `tests/test_stop_guard.sh::"unreadable config: explain before writing"`,
+  `tests/test_stop_guard.sh::"unresolved: reason points to /setup"`
   and `tests/test_stop_guard.sh::"resolve-context failure: no world claim in reason"`
   (test suite only).
 

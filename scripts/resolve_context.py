@@ -212,7 +212,10 @@ def main(argv):
 
     root = outline["root_collection"]
     own = world_collection(config, world) if world != UNRESOLVED else None
-    if own:
+    if config_error and not config_error.startswith("config not found:"):
+        # An env world identifies the world, not its collection or ignore rules.
+        kb_path = None
+    elif own:
         # The world is a collection of its own, so there is no world folder level.
         root, root_source = own, "config"
         kb_path = kb_folder or f"{own}/{project}"

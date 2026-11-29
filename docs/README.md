@@ -1,7 +1,7 @@
 ---
 block: _root
 doc: README
-verified_against: e7995df
+verified_against: dde68bc
 verified_on: 2026-11-20
 unassigned: [README.md, AGENTS.md, .claude/, .ai/, .gitkeep, .gitattributes, .repo-intel.json, docs/]
 ---

@@ -1,7 +1,7 @@
 ---
 block: persistence-protocol
 doc: GAPS
-verified_against: e7995df
+verified_against: dde68bc
 verified_on: 2026-11-20
 ---
 
@@ -48,13 +48,12 @@ of mappings [verified]. Every repo then resolves as if no config existed. The
 cause is in `config_error`, but a single typo still turns off routing for all
 worlds [inferred from `load_config()` returning `None` on any shape error].
 
-## Nothing installs PyYAML
+## The config writer still needs system PyYAML
 
-The scripts run under whatever `python3` is on `PATH`, not the `uv` test
-environment, and `pyproject.toml` lists only the test runner [verified]. A
-machine without PyYAML resolves every repo as `UNRESOLVED` with
-`config_error` = `config unreadable: PyYAML is not installed`, and the hook
-says to fix that before onboarding [verified].
+`scripts/config-add.sh` uses `python3` on `PATH`, and `scripts/config_add.py`
+refuses to write when PyYAML is unavailable [verified]. The resolver manages
+its own PyYAML when `uv` is available [verified]; see
+[the resolver contract](CONTRACTS.md#identity-resolution-scriptsresolve-contextsh).
 
 ## The config writer has limits
 

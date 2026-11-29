@@ -1,7 +1,7 @@
 ---
 block: persistence-protocol
 doc: CONTRACTS
-verified_against: e7995df
+verified_against: dde68bc
 verified_on: 2026-11-20
 ---
 
@@ -82,6 +82,15 @@ these keys: `repo`, `repo_root`, `project`, `world`, `world_source`,
 `candidate_worlds`, `ignored`, `branch`, `worktree`, `task_slug`,
 `root_collection`, `root_collection_source` (`config` or `default`), `world_collection`, `world_collections`, `global_collection`, `archive_collection`, `kb_path`,
 `tasks_path`, `record_path`, `config`, `config_path`, `config_error` [verified].
+
+When available, `uv` runs the resolver with pinned PyYAML independent of the
+caller's environment; otherwise the wrapper uses `python3` on `PATH` [verified].
+On an unreadable or malformed config, `kb_path`, `tasks_path` and `record_path`
+are null even for an env world [verified]. A missing config still permits the
+env fallback [verified].
+
+enforcement: `tests/test_context.sh::"resolver owns its YAML dependency"` and
+`tests/test_context.sh::"unreadable config has no write paths"` (test suite only).
 
 - `repo_root` is the main checkout, also from a linked worktree
   (`scripts/resolve_context.py::canonical_repo()`) [verified].
