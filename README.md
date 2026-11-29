@@ -224,10 +224,15 @@ that grows with every checkpoint costs more context on every write.
 ## KB structure and routing
 
 The plugin reads its own config file: `$WORKLOG_CONFIG`, else
-`~/.config/worklog-persist/config.yaml`. It is YAML and needs PyYAML
-(`python3 -m pip install pyyaml`, or your system package). Without PyYAML, or
-with a missing or broken file, the resolver never crashes. It reports
-`config_error` and falls back to `$WORKLOG_WORLD`.
+`~/.config/worklog-persist/config.yaml`. Run `scripts/resolve-context.sh` from
+whatever directory you want to resolve. With `uv` on `PATH`, it runs with a
+pinned PyYAML outside the caller's Python environment. Without `uv`, the
+resolver uses `python3` and needs PyYAML installed there. The config writer
+(`config-add.sh`) still needs PyYAML in `python3`.
+
+A missing config permits `$WORKLOG_WORLD` as a fallback. If an existing config
+cannot be read, the resolver reports `config_error` and returns no write paths,
+even if `$WORKLOG_WORLD` is set. Fix the error before writing to Outline.
 
 ```yaml
 outline:

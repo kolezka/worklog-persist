@@ -235,7 +235,11 @@ def build_reason(identity):
         where = "Context could not be resolved here; the skill resolves the path itself."
         return " ".join([lead, where, trivial])
     world = identity.get("world") or "UNRESOLVED"
-    if world == "UNRESOLVED":
+    error = identity.get("config_error")
+    if error and not error.startswith("config not found:"):
+        # Parser details can include YAML values. Keep them out of the hook prompt.
+        where = f"{error.partition(':')[0]}. Check the local config before writing to Outline."
+    elif world == "UNRESOLVED":
         where = ("World is unresolved for this project. Run the onboarding flow "
                  "(/setup) before writing anything.")
     else:

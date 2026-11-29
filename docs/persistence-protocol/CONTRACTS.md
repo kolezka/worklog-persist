@@ -83,6 +83,15 @@ these keys: `repo`, `repo_root`, `project`, `world`, `world_source`,
 `root_collection`, `root_collection_source` (`config` or `default`), `world_collection`, `world_collections`, `global_collection`, `archive_collection`, `kb_path`,
 `tasks_path`, `record_path`, `config`, `config_path`, `config_error` [verified].
 
+When available, `uv` runs the resolver with pinned PyYAML independent of the
+caller's environment; otherwise the wrapper uses `python3` on `PATH` [verified].
+On an unreadable or malformed config, `kb_path`, `tasks_path` and `record_path`
+are null even for an env world [verified]. A missing config still permits the
+env fallback [verified].
+
+enforcement: `tests/test_context.sh::"resolver owns its YAML dependency"` and
+`tests/test_context.sh::"unreadable config has no write paths"` (test suite only).
+
 - `repo_root` is the main checkout, also from a linked worktree
   (`scripts/resolve_context.py::canonical_repo()`) [verified].
 - `project` is the config `name` of a declared repo, else the basename of the
