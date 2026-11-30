@@ -1,7 +1,7 @@
 ---
 block: session-hook
 doc: CONTRACTS
-verified_against: 93fc7c2
+verified_against: 0bd970e
 verified_on: 2026-11-20
 ---
 
@@ -190,6 +190,12 @@ integration is unavailable, confirmation is unknown [inferred].
 For a status change, stage the Tasks parent ID and exact final row; after record
 confirmation, the entry remains pending until a matching parent fetch, and only
 the index step is retried (`scripts/checkpoint_store.py::observe()`) [assumption].
+
+An ordinary tool result cues a pending entry once per session and pending state
+(record, count, oldest title, child, record confirmation). The cue repeats only
+after that state changes, or after SessionStart, because startup, `/clear` and
+compaction drop it from context (`scripts/checkpoint.py::cue_once()`) [verified].
+Write failures, denials and fetch confirmations still cue every time [verified].
 
 enforcement: `tests/test_proactive_checkpoint.py` and `tests/test_checkpoint_store.py`
 are offline working-tree test harnesses; they do not establish a live end-to-end result [assumption].

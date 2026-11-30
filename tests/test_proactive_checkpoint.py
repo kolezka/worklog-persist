@@ -179,3 +179,29 @@ def test_unwatched_off_and_unattended_have_no_result_hooks(env):
         assert not fire(environ, 'PostToolUse', 'mcp__fixture__rpc', response={'pid': 42}, session=session)
     cli(env, 'leave')
     assert not fire(env, 'PostToolUse', 'Bash', response={'stdout': 'ok'})
+
+
+def test_pending_cue_repeats_only_after_its_state_changes(env):
+    # Ordinary tool results must not re-send the same pending cue on every call.
+    cli(env, 'watch', RECORD)
+    cli(env, 'stage', data={'title': TITLE, 'body': VERIFIED, 'sections': {'Verified facts': VERIFIED}})
+
+    def bash():
+        return cue(fire(env, 'PostToolUse', 'Bash', {'command': 'ls'}, {'stdout': ''}))
+
+    assert 'Checkpoint pending' in bash()
+    assert bash() == '' and bash() == ''
+    # A confirmed child changes the entry state, so the remaining step is cued once.
+    entry, = cli(env, 'pending')
+    fetch(env, 'history', {'id': 'history', 'url': LINK, 'parentDocumentId': RECORD,
+                           'title': entry['title'], 'text': entry['body']})
+    assert cli(env, 'pending')[0]['child'] == 'history'
+    assert 'Checkpoint pending' in bash()
+    assert bash() == ''
+    # Another session has its own context and gets its own first cue.
+    cli(env, 'watch', RECORD, session='other')
+    assert 'Checkpoint pending' in cue(fire(env, 'PostToolUse', 'Bash', {'command': 'ls'}, {}, session='other'))
+    # Compaction or /clear drops the earlier cue from context, so it comes back once.
+    fire(env, 'SessionStart', source='compact')
+    assert 'Checkpoint pending' in bash()
+    assert bash() == ''
