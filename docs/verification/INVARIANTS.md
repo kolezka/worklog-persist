@@ -1,7 +1,7 @@
 ---
 block: verification
 doc: INVARIANTS
-verified_against: dde68bc
+verified_against: 93fc7c2
 verified_on: 2026-11-20
 ---
 

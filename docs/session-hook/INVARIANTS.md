@@ -1,7 +1,7 @@
 ---
 block: session-hook
 doc: INVARIANTS
-verified_against: dde68bc
+verified_against: 93fc7c2
 verified_on: 2026-11-20
 ---
 
@@ -62,7 +62,7 @@ exception allows the stop `[verified]`. Defect prevented: a turn that can never 
 decline ("trivial, stopping") re-blocked on every later turn.
 `tests/test_stop_guard.sh` covers both (test suite only) `[verified]`.
 
-## 6. The off switch silences both hooks
+## 6. The off switch silences automatic hooks
 
 `scripts/stop_guard.py::persistence_is_off()` asks
 `scripts/persistence-state.sh` the same question `session-start.sh` does

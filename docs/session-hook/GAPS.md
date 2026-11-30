@@ -1,7 +1,7 @@
 ---
 block: session-hook
 doc: GAPS
-verified_against: dde68bc
+verified_against: 93fc7c2
 verified_on: 2026-11-20
 ---
 
@@ -61,9 +61,9 @@ this repo constructs an unwritable state directory to exercise this path
 
 ## "Shipped" is a heuristic over the transcript format
 
-`scripts/stop_guard.py::load_tool_uses()` parses Claude Code's JSONL transcript
-and `scripts/stop_guard.py::WRITE_RE` recognises an Outline write by tool name
-`[verified]`. A change to the transcript shape or the tool names would make the
+The working-tree `scripts/stop_guard.py::load_transcript()` parses JSONL and
+correlates qualifying Outline requests and results rather than accepting a tool
+name alone `[assumption]`. A change to the transcript shape or the tool names could make the
 guard silently allow every stop, or block after a write it did not recognise
 `[inferred]`. Only `Bash` commands matching `scripts/stop_guard.py::SHIP_RE` trigger it, so
 work shipped through an MCP tool (a GitHub MCP pull request, say) or an unlisted

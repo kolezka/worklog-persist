@@ -1,7 +1,7 @@
 ---
 block: persistence-protocol
 doc: INVARIANTS
-verified_against: dde68bc
+verified_against: 93fc7c2
 verified_on: 2026-11-20
 ---
 
@@ -30,14 +30,10 @@ Defect prevented: silently skipping the read/write step and letting the agent
 proceed on stale or absent context without saying so, or worse, treating a
 failed remote call as if it had succeeded.
 
-### 3. Never claim a write succeeded without a confirming response
+### 3. Never claim delivery without matching read-back
 
-`commands/start.md::"Do not claim success unless the Outline response confirms the write."`
-[verified], repeated for handoff as
-`commands/handoff.md::"Report the write only after the Outline response confirms it."`
-[verified]. Defect prevented: the next session trusting a record that was never
-actually written, because the current session reported success from having
-sent the call, not from Outline's response.
+The working-tree protocol requires observed child and record read-back matching
+the intended content, not a write receipt (`skills/worklog-persist/SKILL.md::"Proactive checkpoint protocol"`) [assumption]. For a status change, the staged Tasks index row must also match a subsequent parent fetch before delivery is confirmed [assumption]. This prevents a receipt being mistaken for durable content [inferred].
 
 ### 4. One record per (project, task slug), never a second one
 

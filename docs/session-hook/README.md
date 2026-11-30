@@ -1,9 +1,9 @@
 ---
 block: session-hook
 doc: README
-verified_against: dde68bc
+verified_against: 93fc7c2
 verified_on: 2026-11-20
-owns: [hooks/, types/, scripts/session-start.sh, scripts/persistence-state.sh, scripts/stop-guard.sh, scripts/stop_guard.py]
+owns: [hooks/, types/, scripts/session-start.sh, scripts/persistence-state.sh, scripts/stop-guard.sh, scripts/stop_guard.py, scripts/checkpoint.sh, scripts/checkpoint.py, scripts/checkpoint_store.py]
 depends_on: [packaging, persistence-protocol]
 ---
 
@@ -16,7 +16,7 @@ block fits the rest of the plugin.
 
 ## What this block is
 
-Five files make the classic hooks. `hooks/hooks.json` wires the plugin into Claude Code's `SessionStart`
+The working tree adds proactive checkpoint hooks alongside the independent Stop guard (`hooks/hooks.json::"PreToolUse"`) [assumption]. `hooks/hooks.json` wires the plugin into Claude Code's `SessionStart`
 and `Stop` events `[verified]`. `scripts/session-start.sh` is the SessionStart
 command; it prints one line of JSON carrying the reminder text, or nothing at all
 `[verified]`. `scripts/stop-guard.sh` is the Stop command, a thin wrapper around
@@ -24,7 +24,7 @@ command; it prints one line of JSON carrying the reminder text, or nothing at al
 since the last Outline write, it blocks the stop once and asks for a checkpoint, handoff or completion.
 It stays quiet in unattended sessions and for a cooldown after each block or
 write `[verified]`. `scripts/persistence-state.sh` owns the single on/off marker file
-that silences both hooks `[verified]`.
+that silences the automatic hooks `[assumption]`.
 
 It also holds the native worklog panel: a Mods hooks module
 (`hooks/register.tsx`, helpers in `hooks/worklog-panel.ts`, state contract in
@@ -40,8 +40,7 @@ loads the plugin with the new `modules` key has not been run, see
 [GAPS](GAPS.md#native-panel-what-is-not-proven). Its contracts are
 under [Native worklog panel](CONTRACTS.md#native-worklog-panel).
 
-The classic hooks never call Outline and never call an MCP tool. It only emits static
-text that names the MCP server `[verified]`; resolving which tool prefix actually
+The hooks do not call Outline; the checkpoint adapter observes supported host results and emits prompts or denies guarded writes (`scripts/checkpoint.py::run_hook()`) `[assumption]`. Resolving which tool prefix actually
 answers to that name is the job of the skill in
 [`persistence-protocol`](../persistence-protocol/README.md), which explicitly
 warns against relying on one prefix, spelling out the plugin-scoped alternative
@@ -70,6 +69,8 @@ This block does not own:
 | `scripts/persistence-state.sh` | Resolves the state directory, and implements `path`, `status`, `off`, `on` `[verified]` |
 | `scripts/stop-guard.sh` | Stop hook wrapper; always exits `0` `[verified]` |
 | `scripts/stop_guard.py` | Reads the transcript, decides whether to block, keeps a per-session marker `[verified]` |
+| `scripts/checkpoint.py` | Session binding, outbox verbs and hook adapter in the working tree `[assumption]` |
+| `scripts/checkpoint_store.py` | Local staged entries, holds and read-back confirmation in the working tree `[assumption]` |
 | `hooks/register.tsx` | Native panel: entry points, refresh, preview, Load, actions, the pane `[verified]` |
 | `hooks/worklog-panel.ts` | Native panel: Outline result decoders, project scope, record sections, Load framing `[verified]` |
 | `hooks/outline-result.ts` | Native MCP reads, including bounded recovery of host-saved responses from this session's tool-results directory `[verified]` |

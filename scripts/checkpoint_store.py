@@ -1,0 +1,524 @@
+#!/usr/bin/env python3
+"""Durable pending-checkpoint store for one resolver scope.
+
+The store never talks to Outline. A caller stages a checkpoint, writes it with the
+normal MCP tools using `entries()`, then feeds each trusted fetch result to
+`observe()`. An entry is removed only after both writes are confirmed from fetched
+content: the child history document under the record, and the record itself.
+
+State lives in `$XDG_STATE_HOME/worklog-persist/checkpoints/<sha256(scope)>.json`,
+private to the user, replaced atomically under an exclusive `flock`. Bodies and
+section values are redacted before they reach disk. Observed documents are only
+compared, never stored, except a confirmed child's id and url. Session bindings
+store a hash of the session id and a validated record id.
+"""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import re
+import secrets
+import stat
+import sys
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+from urllib.parse import urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from redact import redact  # noqa: E402
+
+VERSION = 2
+CHECKPOINTS_SECTION = "Checkpoints"
+APP_DIR = "worklog-persist"
+STORE_DIR = "checkpoints"
+STATE_SUBDIRS = (APP_DIR, STORE_DIR)
+KEEP_LIMIT = 500
+LOCK_OPEN_ATTEMPTS = 20
+
+DOC_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+TITLE_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \S")
+DOC_PATH_RE = re.compile(r"^/doc/[A-Za-z0-9][A-Za-z0-9-]{0,255}$")
+HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
+FENCE_RE = re.compile(r"^[ \t]{0,3}(```|~~~)")
+INLINE_CODE_RE = re.compile(r"(`+)[^`]*?\1")
+MD_LINK_RE = re.compile(r"(?<!!)\[[^\]\n]*\]\(\s*<?([^\s<>()]+)>?(?:\s+\"[^\"\n]*\")?\s*\)")
+
+TOP_KEYS = {"version", "scope", "entries", "delivered", "bindings"}
+ENTRY_KEYS = {"record", "title", "body", "sections", "child", "url", "held", "index", "record_confirmed"}
+INDEX_KEYS = {"id", "line"}
+BULLET_RE = re.compile(r"^[*+] ")
+UNDERSCORE_STRONG_RE = re.compile(r"__(\S(?:.*?\S)?)__")
+
+
+class CheckpointStoreError(RuntimeError):
+    """State is unsafe, unreadable or malformed. Nothing was written."""
+
+
+class CheckpointConflict(ValueError):
+    """The same record and title were already staged or delivered with other content."""
+
+
+# Markdown helpers ---------------------------------------------------------
+
+
+def _normalize(text: str) -> str:
+    """Ignore CRLF, trailing spaces, edge blank lines and repeated blank lines only."""
+    out: list[str] = []
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = line.rstrip()
+        if line or (out and out[-1]):
+            out.append(line)
+    while out and not out[-1]:
+        out.pop()
+    return "\n".join(out)
+
+
+def _sections(text: str) -> dict[str, list[str]]:
+    """Map heading text to the normalized bodies under every heading with that text."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    heads: list[tuple[int, int, str]] = []
+    fence = False
+    for i, line in enumerate(lines):
+        if FENCE_RE.match(line):
+            fence = not fence
+            continue
+        m = None if fence else HEADING_RE.match(line)
+        if m:
+            heads.append((i, len(m.group(1)), m.group(2).strip()))
+    found: dict[str, list[str]] = {}
+    for n, (i, level, name) in enumerate(heads):
+        end = next((j for j, lvl, _ in heads[n + 1 :] if lvl <= level), len(lines))
+        found.setdefault(name, []).append(_normalize("\n".join(lines[i + 1 : end])))
+    return found
+
+
+def _link_targets(markdown: str) -> set[str]:
+    """Targets of real `[text](target)` links, outside code fences and code spans."""
+    kept: list[str] = []
+    fence = False
+    for line in markdown.split("\n"):
+        if FENCE_RE.match(line):
+            fence = not fence
+            continue
+        if not fence:
+            kept.append(INLINE_CODE_RE.sub("", line))
+    return set(MD_LINK_RE.findall("\n".join(kept)))
+
+
+def _safe_doc_url(url: str) -> bool:
+    """An absolute https Outline document link with no credentials, query or fragment."""
+    if len(url) > 2048 or not url.isprintable() or any(c.isspace() for c in url):
+        return False
+    try:
+        parts = urlsplit(url)
+        parts.port  # raises on a malformed port
+    except ValueError:
+        return False
+    return (
+        parts.scheme == "https"
+        and bool(parts.hostname)
+        and parts.username is None
+        and parts.password is None
+        and not parts.query
+        and not parts.fragment
+        and bool(DOC_PATH_RE.match(parts.path))
+    )
+
+
+def _index_row(line: str) -> str:
+    """Outline's equivalent spellings of one row: `*`/`+` bullets, `__strong__`, trailing spaces."""
+    row = UNDERSCORE_STRONG_RE.sub(r"**\1**", BULLET_RE.sub("- ", line.rstrip()))
+    return re.sub(r"^(- )\*\*\[([^][*]+)\]\(([^()\s]+)\)\*\* ", r"\1[**\2**](\3) ", row)
+
+
+def _index_rows(text: str) -> list[str]:
+    rows: list[str] = []
+    fence = False
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if FENCE_RE.match(line):
+            fence = not fence
+        elif not fence:
+            rows.append(_index_row(line))
+    return rows
+
+
+def _valid_index(index: Any) -> bool:
+    return (
+        isinstance(index, dict)
+        and set(index) == INDEX_KEYS
+        and isinstance(index["id"], str)
+        and bool(DOC_ID_RE.match(index["id"]))
+        and isinstance(index["line"], str)
+        and bool(index["line"].strip())
+        and index["line"].isprintable()
+    )
+
+
+def _intent(record: str, title: str, body: str, sections: dict[str, str], index: dict[str, str] | None) -> str:
+    # Without an index the digest is the one earlier states stored, so they stay valid.
+    if index is None:
+        return _digest(record, title, body, sections)
+    return _digest(record, title, body, sections, index)
+
+
+def _digest(*parts: Any) -> str:
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+# Storage helpers ----------------------------------------------------------
+
+
+def _state_base() -> Path:
+    raw = os.environ.get("XDG_STATE_HOME") or ""
+    base = Path(raw) if raw else Path.home() / ".local" / "state"
+    if not base.is_absolute():
+        raise CheckpointStoreError(f"state home is not absolute: {base}")
+    return base
+
+
+def _check_owned(st: os.stat_result, what: str, kind: int, private: bool) -> None:
+    if stat.S_IFMT(st.st_mode) != kind:
+        raise CheckpointStoreError(f"{what} is not a regular {'directory' if kind == stat.S_IFDIR else 'file'}")
+    if st.st_uid != os.geteuid():
+        raise CheckpointStoreError(f"{what} is not owned by the current user")
+    mode = st.st_mode & 0o777
+    if private and mode & 0o077:
+        raise CheckpointStoreError(f"{what} is accessible by group or others (mode {oct(mode)})")
+    if not private and mode & 0o022:
+        raise CheckpointStoreError(f"{what} is writable by group or others (mode {oct(mode)})")
+
+
+class CheckpointStore:
+    def __init__(self, scope: str) -> None:
+        if not isinstance(scope, str) or not scope.strip():
+            raise ValueError("scope must be a non-empty string")
+        self.scope = scope
+        self._name = hashlib.sha256(scope.encode()).hexdigest()
+        self._base = _state_base()
+
+    # Storage ------------------------------------------------------------
+
+    def _open_dir(self) -> int:
+        """Open the store dir. Below the state home no symlink is followed.
+
+        `worklog-persist/` is shared with scripts that create it under the default
+        umask, so it only has to be owned and not writable by others;
+        `checkpoints/` must be private.
+        """
+        try:
+            self._base.mkdir(parents=True, exist_ok=True, mode=0o700)
+            fd = os.open(self._base, os.O_RDONLY | os.O_DIRECTORY)
+        except OSError as exc:
+            raise CheckpointStoreError(f"cannot open state home: {exc}") from exc
+        try:
+            for name, private in ((APP_DIR, False), (STORE_DIR, True)):
+                try:
+                    os.mkdir(name, 0o700, dir_fd=fd)
+                except FileExistsError:
+                    pass
+                try:
+                    child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                except OSError as exc:
+                    raise CheckpointStoreError(f"unsafe state directory {name!r}: {exc}") from exc
+                os.close(fd)
+                fd = child
+                _check_owned(os.fstat(fd), f"state directory {name!r}", stat.S_IFDIR, private)
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
+    @contextmanager
+    def _locked(self) -> Iterator[int]:
+        dfd = self._open_dir()
+        try:
+            # Darwin can fail a racing O_CREAT open with ENOENT; retry only that error.
+            for attempt in range(LOCK_OPEN_ATTEMPTS):
+                try:
+                    lfd = os.open(f"{self._name}.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+                    break
+                except FileNotFoundError as exc:
+                    if attempt == LOCK_OPEN_ATTEMPTS - 1:
+                        raise CheckpointStoreError(f"unsafe lock file: {exc}") from exc
+                except OSError as exc:
+                    raise CheckpointStoreError(f"unsafe lock file: {exc}") from exc
+            try:
+                _check_owned(os.fstat(lfd), "lock file", stat.S_IFREG, True)
+                fcntl.flock(lfd, fcntl.LOCK_EX)
+                yield dfd
+            finally:
+                os.close(lfd)
+        finally:
+            os.close(dfd)
+
+    def _load(self, dfd: int) -> dict[str, Any]:
+        try:
+            fd = os.open(f"{self._name}.json", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+        except FileNotFoundError:
+            return {"version": VERSION, "scope": self.scope, "entries": [], "delivered": {}, "bindings": {}}
+        except OSError as exc:
+            raise CheckpointStoreError(f"unsafe state file: {exc}") from exc
+        try:
+            _check_owned(os.fstat(fd), "state file", stat.S_IFREG, True)
+            with os.fdopen(fd, "rb", closefd=False) as fh:
+                raw = fh.read()
+        finally:
+            os.close(fd)
+        try:
+            state = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise CheckpointStoreError(f"malformed state file: {exc}") from exc
+        self._validate(state)
+        return state
+
+    def _validate(self, state: Any) -> None:
+        def bad(why: str) -> CheckpointStoreError:
+            return CheckpointStoreError(f"malformed state file: {why}")
+
+        def str_map(value: Any) -> bool:
+            return isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
+
+        if not isinstance(state, dict) or set(state) != TOP_KEYS:
+            raise bad("unexpected top-level shape")
+        if state["version"] != VERSION:
+            raise bad(f"unsupported version {state['version']!r}")
+        if state["scope"] != self.scope:
+            raise bad("scope does not match this store")
+        if not str_map(state["delivered"]):
+            raise bad("delivered")
+        if not str_map(state["bindings"]) or not all(DOC_ID_RE.match(v) for v in state["bindings"].values()):
+            raise bad("bindings")
+        if not isinstance(state["entries"], list):
+            raise bad("entries")
+        seen: set[tuple[str, str]] = set()
+        for e in state["entries"]:
+            if not isinstance(e, dict) or set(e) != ENTRY_KEYS:
+                raise bad("entry keys")
+            if not all(isinstance(e[k], str) for k in ("record", "title", "body")) or not str_map(e["sections"]):
+                raise bad("entry fields")
+            if not DOC_ID_RE.match(e["record"]) or not TITLE_RE.match(e["title"]):
+                raise bad("entry record or title")
+            if not isinstance(e["held"], bool):
+                raise bad("entry held")
+            if e["index"] is not None and not _valid_index(e["index"]):
+                raise bad("entry index")
+            if not isinstance(e["record_confirmed"], bool) or (e["record_confirmed"] and (e["index"] is None or e["child"] is None)):
+                raise bad("entry record_confirmed")
+            if (e["child"] is None) != (e["url"] is None):
+                raise bad("entry child and url must be set together")
+            if e["child"] is not None and not (
+                isinstance(e["child"], str) and isinstance(e["url"], str) and DOC_ID_RE.match(e["child"]) and _safe_doc_url(e["url"])
+            ):
+                raise bad("entry child or url")
+            if (e["record"], e["title"]) in seen:
+                raise bad("duplicate entry key")
+            seen.add((e["record"], e["title"]))
+
+    def _save(self, dfd: int, state: dict[str, Any]) -> None:
+        for key in ("delivered", "bindings"):
+            while len(state[key]) > KEEP_LIMIT:
+                state[key].pop(next(iter(state[key])))
+        self._validate(state)
+        data = json.dumps(state, ensure_ascii=False, indent=1).encode()
+        tmp = f"{self._name}.json.tmp.{os.getpid()}.{secrets.token_hex(6)}"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+        try:
+            try:
+                view = memoryview(data)
+                while view:
+                    view = view[os.write(fd, view) :]
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.replace(tmp, f"{self._name}.json", src_dir_fd=dfd, dst_dir_fd=dfd)
+        except BaseException:
+            try:
+                os.unlink(tmp, dir_fd=dfd)
+            except FileNotFoundError:
+                pass
+            raise
+        os.fsync(dfd)
+
+    # Checkpoints --------------------------------------------------------
+
+    def stage(
+        self, record: str, title: str, body: str, sections: dict[str, str], index: dict[str, str] | None = None
+    ) -> dict[str, Any] | None:
+        """Add a pending checkpoint and return it (redacted).
+
+        Staging the identical intent again returns the existing entry, or None when
+        it was already delivered. Other content under the same record and title
+        raises CheckpointConflict and changes nothing.
+
+        `index` = {"id": Tasks parent id, "line": final task row} adds a third phase:
+        the record must sit under that parent, then the parent must hold the row.
+        """
+        if index is not None and not _valid_index(index):
+            raise ValueError("index must be {'id': Outline document id, 'line': one non-empty line}")
+        if not isinstance(record, str) or not DOC_ID_RE.match(record):
+            raise ValueError("record must be an Outline document id")
+        if not isinstance(title, str) or not TITLE_RE.match(title) or title != title.strip() or not title.isprintable():
+            raise ValueError("title must be one line '<YYYY-MM-DD> <short title>'")
+        if not isinstance(body, str) or not isinstance(sections, dict):
+            raise ValueError("body must be a string and sections a dict")
+        for name, value in sections.items():
+            if not isinstance(name, str) or not isinstance(value, str):
+                raise ValueError("section names and values must be strings")
+            if not name.strip() or name != name.strip() or not name.isprintable() or name.startswith("#"):
+                raise ValueError(f"invalid section name {name!r}")
+            if name == CHECKPOINTS_SECTION:
+                raise ValueError(f"{CHECKPOINTS_SECTION!r} is checked by link, not staged")
+        if redact(title) != title or any(redact(k) != k for k in sections):
+            raise ValueError("title and section names must not contain secrets")
+        body = redact(body)
+        clean = {k: redact(v) for k, v in sections.items()}
+        if index is not None:
+            index = {"id": index["id"], "line": redact(index["line"])}
+        intent = _intent(record, title, body, clean, index)
+        with self._locked() as dfd:
+            state = self._load(dfd)
+            for e in state["entries"]:
+                if e["record"] == record and e["title"] == title:
+                    if _intent(record, title, e["body"], e["sections"], e["index"]) != intent:
+                        raise CheckpointConflict(f"{title!r} is already staged for this record with other content")
+                    return self._public(e)
+            done = state["delivered"].get(_digest(record, title))
+            if done is not None:
+                if done != intent:
+                    raise CheckpointConflict(f"{title!r} was already delivered for this record with other content")
+                return None
+            entry = {"record": record, "title": title, "body": body, "sections": clean, "child": None, "url": None, "held": False, "index": index, "record_confirmed": False}
+            state["entries"].append(entry)
+            self._save(dfd, state)
+            return self._public(entry)
+
+    def entries(self, record: str | None = None) -> list[dict[str, Any]]:
+        """Pending entries in staging order, optionally for one record."""
+        with self._locked() as dfd:
+            state = self._load(dfd)
+        return [self._public(e) for e in state["entries"] if record is None or e["record"] == record]
+
+    def hold(self, record: str, held: bool) -> dict[str, Any]:
+        """Mark the oldest outstanding entry of a record as held (retry cues off) or not.
+
+        Holding never confirms or removes anything; only `observe()` does that.
+        """
+        if not isinstance(held, bool):
+            raise ValueError("held must be a bool")
+        with self._locked() as dfd:
+            state = self._load(dfd)
+            oldest = next((e for e in state["entries"] if e["record"] == record), None)
+            if oldest is None:
+                raise LookupError("no outstanding checkpoint for this record")
+            if oldest["held"] != held:
+                oldest["held"] = held
+                self._save(dfd, state)
+            return self._public(oldest)
+
+    def observe(self, doc: dict[str, Any]) -> None:
+        """Confirm what a trusted fetch result proves; persist nothing else from it.
+
+        The fetched text is compared as returned. It is never redacted first, so a
+        document holding a raw secret does not match its redacted intent.
+        """
+        if not isinstance(doc, dict):
+            raise ValueError("doc must be a dict")
+        for k in ("id", "title", "text", "url"):
+            if not isinstance(doc.get(k), str):
+                raise ValueError(f"doc.{k} must be a string")
+        parent = doc.get("parentDocumentId")
+        if parent is not None and not isinstance(parent, str):
+            raise ValueError("doc.parentDocumentId must be a string or null")
+        with self._locked() as dfd:
+            state = self._load(dfd)
+            changed = self._confirm_child(state, parent, doc)
+            changed = self._confirm_record(state, doc["id"], parent, doc["text"]) or changed
+            changed = self._confirm_index(state, doc["id"], doc["text"]) or changed
+            if changed:
+                self._save(dfd, state)
+
+    def _confirm_child(self, state: dict[str, Any], parent: str | None, doc: dict[str, Any]) -> bool:
+        if parent is None or not DOC_ID_RE.match(doc["id"]) or not _safe_doc_url(doc["url"]):
+            return False
+        # A document already confirmed as one entry's child never confirms another.
+        if any(e["child"] == doc["id"] for e in state["entries"]):
+            return False
+        observed = _normalize(doc["text"])
+        for e in state["entries"]:
+            if e["record"] == parent and e["title"] == doc["title"] and e["child"] is None and observed == _normalize(e["body"]):
+                e["child"], e["url"] = doc["id"], doc["url"]
+                return True
+        return False
+
+    def _confirm_record(self, state: dict[str, Any], record: str, parent: str | None, text: str) -> bool:
+        oldest = next((e for e in state["entries"] if e["record"] == record), None)
+        if not oldest or not oldest["url"] or oldest["record_confirmed"]:
+            return False
+        found = _sections(text)
+        lists = found.get(CHECKPOINTS_SECTION, [])
+        if len(lists) != 1:
+            return False
+        targets = _link_targets(lists[0])
+        if not targets.intersection((oldest["url"], urlsplit(oldest["url"]).path)):
+            return False
+        if any(found.get(k) != [_normalize(v)] for k, v in oldest["sections"].items()):
+            return False
+        if oldest["index"] is not None:
+            if parent != oldest["index"]["id"]:
+                return False
+            oldest["record_confirmed"] = True
+            return True
+        self._deliver(state, oldest)
+        return True
+
+    def _confirm_index(self, state: dict[str, Any], doc_id: str, text: str) -> bool:
+        rows: list[str] | None = None
+        for record in dict.fromkeys(e["record"] for e in state["entries"]):
+            oldest = next(e for e in state["entries"] if e["record"] == record)
+            if not oldest["record_confirmed"] or oldest["index"]["id"] != doc_id:
+                continue
+            if rows is None:
+                rows = _index_rows(text)
+            if rows.count(_index_row(oldest["index"]["line"])) == 1:
+                self._deliver(state, oldest)
+                return True
+        return False
+
+    @staticmethod
+    def _deliver(state: dict[str, Any], e: dict[str, Any]) -> None:
+        key = _digest(e["record"], e["title"])
+        state["delivered"][key] = _intent(e["record"], e["title"], e["body"], e["sections"], e["index"])
+        state["entries"].remove(e)
+
+    # Session binding ----------------------------------------------------
+
+    def bind(self, session: str, record: str | None) -> None:
+        """Bind a session to a record id, or clear it with None. Only a hash of the session is stored."""
+        if not isinstance(session, str) or not session:
+            raise ValueError("session must be a non-empty string")
+        if record is not None and (not isinstance(record, str) or not DOC_ID_RE.match(record)):
+            raise ValueError("record must be an Outline document id or None")
+        key = _digest("session", session)
+        with self._locked() as dfd:
+            state = self._load(dfd)
+            if state["bindings"].get(key) == record:
+                return
+            state["bindings"].pop(key, None)
+            if record is not None:
+                state["bindings"][key] = record
+            self._save(dfd, state)
+
+    def bound(self, session: str) -> str | None:
+        """The record bound to a session in this scope, or None."""
+        if not isinstance(session, str) or not session:
+            raise ValueError("session must be a non-empty string")
+        with self._locked() as dfd:
+            state = self._load(dfd)
+        return state["bindings"].get(_digest("session", session))
+
+    @staticmethod
+    def _public(e: dict[str, Any]) -> dict[str, Any]:
+        return {**e, "sections": dict(e["sections"]), "index": dict(e["index"]) if e["index"] else None}

@@ -1,7 +1,7 @@
 ---
 block: verification
 doc: CONTRACTS
-verified_against: dde68bc
+verified_against: 93fc7c2
 verified_on: 2026-11-20
 ---
 
@@ -19,7 +19,7 @@ suite promises not to touch, and how a regression fix is expected to ship. See
 
 `make test` runs `env -u FORCE_COLOR uv run pytest -q`, which collects
 `tests/test_redact.py`, `tests/test_docs_layout.py`, `tests/test_dsh.py` and
-`tests/test_search_dates.py` (`pyproject.toml::testpaths`). [verified] It does not run
+`tests/test_search_dates.py` (`pyproject.toml::testpaths`). [verified] The working tree also contains `tests/test_proactive_checkpoint.py` and `tests/test_checkpoint_store.py` as root test modules [assumption]. It does not run
 any `tests/*.sh` file: `Makefile::"Not collected by pytest"` is the comment
 explaining why a shell suite needs a separate target. [verified]
 

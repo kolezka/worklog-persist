@@ -1,7 +1,7 @@
 ---
 block: verification
 doc: README
-verified_against: dde68bc
+verified_against: 93fc7c2
 verified_on: 2026-11-20
 owns: [tests/]
 depends_on: [packaging, session-hook, persistence-protocol]
@@ -25,7 +25,7 @@ reader needs, but the installer and registration targets are documented in
 
 ## What this block is
 
-Eleven suites, ten of them offline. Six are plain shell scripts run with `bash`,
+At the pinned revision there are eleven suites, ten of them offline. In the working tree, `tests/test_proactive_checkpoint.py` and `tests/test_checkpoint_store.py` add root-level offline checkpoint harnesses; they do not prove live end-to-end delivery [assumption]. Six are plain shell scripts run with `bash`,
 not collected by `pytest`: `Makefile::"Not collected by pytest"` is the comment
 that explains why `make test` alone would miss them. [verified] Four are `pytest`
 modules: `tests/test_redact.py`, `tests/test_docs_layout.py`, `tests/test_dsh.py`
