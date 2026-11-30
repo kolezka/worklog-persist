@@ -1,7 +1,7 @@
 ---
 block: persistence-protocol
 doc: CONTRACTS
-verified_against: dde68bc
+verified_against: e2d109c
 verified_on: 2026-11-20
 ---
 
@@ -339,12 +339,11 @@ url from an Outline response, never `[[<title>]]`, which Outline keeps as plain 
 (`skills/worklog-persist/SKILL.md::"Links are real Outline links"`) [verified].
 
 enforcement: `tests/test_structure.sh::"records and checkpoints link with real Outline links"`
-(test suite only). The record is updated with `editMode: "patch"` of the changed
-sections, and a write is checked from the write response, not by fetching again
-(`skills/worklog-persist/SKILL.md::"Writing cheaply"`,
-`commands/checkpoint.md::"which already holds the new body"`)
-[verified]. A retried checkpoint with the same title updates the existing child
-(`skills/worklog-persist/SKILL.md::"update that child"`) [verified].
+(test suite only). In the working-tree protocol, patch the changed sections by ID,
+then fetch child and record to confirm intended content; a write receipt is not
+confirmation (`skills/worklog-persist/SKILL.md::"Proactive checkpoint protocol"`) [assumption].
+Exhaust child pagination and read a unique match before an update; do not write on
+ambiguous, multiple or conflicting matches [assumption].
 
 Each Decisions line reads `<decision>, because <reason>`, one per line, both in
 the record and in the checkpoint child

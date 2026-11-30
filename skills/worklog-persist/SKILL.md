@@ -1,6 +1,6 @@
 ---
 name: worklog-persist
-description: Use when the user runs /load, /start, /checkpoint, /handoff or /complete, asks to save, resume or look up a task in Outline, or a multi-step task worth resuming in a later session reaches a verified milestone, a stop or its end. Not for small edits, questions or quick fixes. Durable work-state persistence backed by the Outline MCP server.
+description: Use when the user runs /load, /start, /checkpoint, /handoff or /complete, asks to save, resume or look up a task in Outline, or resumable active work produces a material result, decision, blocker, handoff or completion. Not for read-only work, trivia or quick fixes. Durable work-state persistence backed by the Outline MCP server.
 version: 0.3.0
 ---
 
@@ -39,9 +39,9 @@ confirm the server is connected: attempt `list_collections`. Later operations in
 that answer and the collection, folder and record ids already found; they do not
 probe again or re-walk the path. Probe again only after an Outline call fails. If it errors as unavailable, **state once that persistence is
 unavailable and continue the task without Outline** — never block work, never
-substitute a local success claim for a failed remote write. A local pending
-record is allowed only if this repository already has a supported local fallback;
-mark it explicitly as `pending, unsynchronized`.
+substitute a local success claim for a failed remote write. Once the record ID is
+known and watched, stage material results locally even while Outline is unavailable;
+mark them `pending, unsynchronized` until read-back confirms delivery.
 
 ## Never persist secrets
 
@@ -254,22 +254,44 @@ decoded outcomes, decisions taken as `<decision>, because <reason>`, and a back-
 `Record: [<slug>](<record url>)`. Keep it short; it is a log entry, not a second record. Never
 append checkpoint text to the record itself.
 
-### Writing cheaply
+### Proactive checkpoint protocol
 
-`update_document` returns the whole document, so every write re-reads the body
-into the session. Keep it small:
+SessionStart supplies `SESSION`. For resumable active work, confirm the existing
+record ID, then run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.sh" watch SESSION RECORD_ID`.
+A read-only `/load` alone never enrolls. Rebind the same task in a new session.
+Do not enroll read-only work, trivia, unrelated work, unattended runs or when off.
 
-- Update the record with `editMode: "patch"`: `findText` is the exact current
-  text of one state section (from the heading to the next heading), `text` is its
-  new version. Patch only the sections that changed (usually Status, Next action,
-  Checkpoints). Use `replace` only when creating the body or repairing a record
-  whose sections no longer match the layout above, and then trim it under the size
-  limit in the same write.
-- The write response already contains the updated body. Check the change there.
-  Do not `fetch` the record again just to verify a write you already have a
-  response for.
-- Keep the last body you read or wrote in mind and patch from it; `fetch` again
-  only when another session may have changed the record since.
+At each material result, proactively stage redacted JSON on stdin with
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.sh" stage SESSION`:
+
+```json
+{"title":"YYYY-MM-DD short stable title","body":"Short history; Record: [slug](record URL)","sections":{"Status":"active","Verified facts":"Evidence and scope"}}
+```
+
+Include every changed current-state heading in `sections`, including decisions
+and reasons, blockers, evidence scope and important unchecked criteria. Do not
+include `Checkpoints`, which is verified by its link separately, or a `Last updated`
+section. This is structured state, not a transcript. Distinguish dispatch from
+completion. Stage even when Outline is temporarily unavailable once the record is
+known. Use `pending SESSION` to inspect the ordered entries.
+
+Use one writer per record. Drain `pending SESSION` oldest first, using its redacted content:
+
+1. **History:** before creating, inspect the direct children of the record ID in `list_collection_documents`. A truncated tree or a search result is not proof of absence. If no matching title exists, create the child. For one match, fetch it by ID instead. On multiple matches or conflicting content, stop and resolve the conflict. After an ambiguous failure, repeat discovery, not creation. Fetch the child by ID to confirm its parent, title and body before writing the record.
+2. **Current state:** once the child is confirmed, do not recreate or refetch it. Fetch the current record, patch only missing changes including the child link under `Checkpoints`, then fetch that record by ID. A write receipt does not confirm it. If host result integration is unavailable, leave it pending.
+On a status change also stage `"index":{"id":"TASKS_PARENT_ID","line":"EXACT_FINAL_TASKS_ROW"}`; omit `index` otherwise. After child and record read-back, the entry remains pending with `record_confirmed=true` until a fetch by Tasks parent ID confirms that exact row. Retry only the index step once record confirmation is recorded.
+
+If a permission denial was not seen by the hook, run `hold SESSION`. Do not retry
+or use another writer to bypass it. Run `resume SESSION` only after the user renews
+permission. For transient failures, reconcile on a further result when the blocker
+clears, without a timer or blind retry. Run `leave SESSION` when the task is done,
+trivial or unrelated; it unbinds the session without dropping pending entries.
+All verbs use the same `bash "${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.sh"`
+prefix. A pending entry remains pending until matching read-back is observed.
+
+Update the record with `editMode: "patch"`, using the exact freshly read section
+as `findText`; use `replace` only to create or repair its body. Read back and
+compare every remote write, including the untouched body, before reporting success.
 
 ## Idempotency
 
@@ -279,9 +301,10 @@ title to the slug. If it exists, `update_document` it. A repeated checkpoint upd
 the same record and never duplicates. Never use a timestamp as document identity.
 
 A checkpoint doc is history, not identity: it is always found through its parent
-record. Before creating one, list the record's children; if a child with the same
-`<YYYY-MM-DD> <short title>` already exists (a retried write), update that child
-instead of creating a second one.
+record. Before creating one, list all pages of the record's children. Read a unique
+same-title child before deciding whether to update it by ID. Stop on multiple,
+ambiguous or conflicting matches; never create a second child or overwrite a
+conflict. Repeat discovery after an ambiguous failure.
 
 ## Status and the `Tasks` parent
 
@@ -317,12 +340,11 @@ is missing, create it through Bootstrap, then add the record.
   not exist yet, say which one is missing and that the first write will create
   it. Never report a missing target as "no prior state" without naming it.
 - **start**: bootstrap if needed; create or update `record_path` with objective, acceptance criteria,
-  repo, worktree, branch; link related Specs/Plans/existing docs. Update the `Tasks`
-  parent child-list.
-- **checkpoint**: after a meaningful *verified* milestone, create one checkpoint
-  child doc (changed files, evidence, tests), then patch the same record's state
-  sections: Status, Decisions, Verified facts, Blockers, Next action, Checkpoints,
-  `Last updated:`. Never a new record, never appended history.
+  repo, worktree, branch; link related Specs/Plans/existing docs. Update and verify the `Tasks`
+  parent child-list. Once the record ID is confirmed, watch it for resumable work.
+- **checkpoint**: at each material result, stage and deliver through the proactive
+  checkpoint protocol. Include decisions, blockers, evidence and unchecked criteria,
+  with their actual verification status. Never create a new record or append history.
 - **handoff**: write a compact handoff state when the session ends, is blocked or is
   transferred: a checkpoint child doc with what is done and what remains, and a
   patch of the record's state sections; status `handoff` or `blocked`; label
@@ -339,9 +361,9 @@ is missing, create it through Bootstrap, then add the record.
   `... on` re-enables both.
 - **setup**: run Onboarding (above) for the current repo.
 
-A `Stop` hook (`scripts/stop-guard.sh`) also runs when a turn ends. If work was
-shipped (a git commit or push, `gh pr create` or `merge`, a release, publish or
-deploy) since the last Outline write in the transcript, it blocks the stop once and
+A `Stop` hook (`scripts/stop-guard.sh`) runs independently when a turn ends. If work was
+shipped (a git push, `gh pr create` or `merge`, a release, publish or
+deploy) since the last qualifying Outline write in the transcript, it blocks the stop once and
 asks the model to run this skill (checkpoint, handoff or complete) before finishing. For an
 unresolved repo it asks for Onboarding (`/setup`) first. It never blocks twice in a
 row, it never blocks for an ignored repo, and it never fires when persistence is off
@@ -413,8 +435,8 @@ Do not start a work record for a search or bootstrap a missing source.
 
 ## When to write vs. not
 
-Write at task start, meaningful verified checkpoints, decisions, blockers, handoff and
-completion — **not on every tool call**. Don't write trivia obvious from code, or
+Stage at each material result, decision, blocker, handoff and completion, including
+unverified work labelled as such — **not on every tool call**. Don't write trivia obvious from code, or
 duplicate existing content (update instead).
 
 ## Cross-linking

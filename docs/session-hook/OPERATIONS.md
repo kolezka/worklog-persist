@@ -1,7 +1,7 @@
 ---
 block: session-hook
 doc: OPERATIONS
-verified_against: dde68bc
+verified_against: e2d109c
 verified_on: 2026-11-20
 ---
 
@@ -78,8 +78,7 @@ not the same layer:
    This is what the `/off` slash command wraps
    (`persistence-protocol`, one sentence and a link:
    [`../persistence-protocol/OPERATIONS.md`](../persistence-protocol/OPERATIONS.md)).
-   Only the SessionStart reminder and the Stop guard are silenced (`scripts/stop_guard.py::persistence_is_off()`); the skill and the manual lifecycle commands still
-   run `[verified]`.
+   The automatic SessionStart, checkpoint and Stop hooks are silenced; manual lifecycle commands remain available, but checkpoint tracking verbs are disabled (`scripts/checkpoint.py::main()`) `[assumption]`.
 3. **`./install.sh --apply --disable`**, which runs `claude plugin disable` on
    the whole plugin (`packaging`, see
    [`../packaging/OPERATIONS.md`](../packaging/OPERATIONS.md)). This removes the

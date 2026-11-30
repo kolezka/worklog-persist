@@ -1,0 +1,727 @@
+"""Checkpoint store: staging, confirmation from fetched content, binding, safe storage.
+
+Run: PYTEST_ADDOPTS=tests/test_checkpoint_store.py make test
+"""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+
+import pytest
+
+SCRIPTS = pathlib.Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import checkpoint_store as cs  # noqa: E402
+
+RECORD = "rec-abc123"
+TITLE = "2026-11-30 store wired"
+T1, T2 = "2026-11-30 first step", "2026-11-30 second step"
+U1, U2 = "https://wiki.example/doc/first-u1", "https://wiki.example/doc/second-u2"
+BODY = "## Done\n\n- wired the store\n- tests green\n"
+SECTIONS = {"Status": "In progress, store done.", "Next action": "- hook it up"}
+CHILD_URL = "https://wiki.example/doc/store-wired-xyz789"
+SECRET = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123"
+
+
+@pytest.fixture(autouse=True)
+def state_home(tmp_path, monkeypatch):
+    home = tmp_path / "state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(home))
+    return home
+
+
+def state_dir(home):
+    return home.joinpath(*cs.STATE_SUBDIRS)
+
+
+def state_file(home, scope="scope-a"):
+    return state_dir(home) / f"{cs.hashlib.sha256(scope.encode()).hexdigest()}.json"
+
+
+def child_doc(body=BODY, *, doc_id="child-1", title=TITLE, parent=RECORD, url=CHILD_URL):
+    return {"id": doc_id, "parentDocumentId": parent, "title": title, "text": body, "url": url}
+
+
+def record_doc(sections=SECTIONS, links=(CHILD_URL,), *, doc_id=RECORD, extra="", checkpoints=None):
+    parts = ["Intro line."]
+    for name, value in sections.items():
+        parts.append(f"## {name}\n\n{value}\n")
+    if checkpoints is None:
+        checkpoints = "\n".join(f"- [cp]({u})" for u in links)
+    parts.append(f"## Checkpoints\n\n{checkpoints}\n")
+    return {"id": doc_id, "parentDocumentId": None, "title": "task", "text": "\n".join(parts) + extra, "url": "https://wiki.example/doc/task-r1"}
+
+
+def deliver(store, body=BODY, sections=SECTIONS, title=TITLE, url=CHILD_URL, doc_id="child-1"):
+    store.observe(child_doc(body, doc_id=doc_id, title=title, url=url))
+    store.observe(record_doc(sections, links=(url,)))
+
+
+# Staging -----------------------------------------------------------------
+
+
+def test_stage_returns_entry_and_is_idempotent():
+    store = cs.CheckpointStore("scope-a")
+    first = store.stage(RECORD, TITLE, BODY, SECTIONS)
+    assert store.stage(RECORD, TITLE, BODY, SECTIONS) == first
+    assert store.entries() == [
+        {"record": RECORD, "title": TITLE, "body": BODY, "sections": SECTIONS, "child": None, "url": None, "held": False, "index": None, "record_confirmed": False}
+    ]
+
+
+def test_same_key_with_other_intent_is_refused_and_keeps_first(state_home):
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    before = state_file(state_home).read_bytes()
+    with pytest.raises(cs.CheckpointConflict):
+        store.stage(RECORD, TITLE, BODY + "changed", SECTIONS)
+    with pytest.raises(cs.CheckpointConflict):
+        store.stage(RECORD, TITLE, BODY, {"Status": "other"})
+    assert state_file(state_home).read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("", TITLE, BODY, {}),
+        ("bad id", TITLE, BODY, {}),
+        (RECORD, "Checkpoint without date", BODY, {}),
+        (RECORD, "Checkpoint 2026-11-30 date not first", BODY, {}),
+        (RECORD, "2026-11-30", BODY, {}),
+        (RECORD, "2026-11-30 two\nlines", BODY, {}),
+        (RECORD, TITLE + " ", BODY, {}),
+        (RECORD, f"2026-11-30 {SECRET}", BODY, {}),
+        (RECORD, TITLE, BODY, {"Checkpoints": "x"}),
+        (RECORD, TITLE, BODY, {"## Status": "x"}),
+        (RECORD, TITLE, None, {}),
+    ],
+)
+def test_invalid_stage_input_is_rejected(args, state_home):
+    with pytest.raises(ValueError):
+        cs.CheckpointStore("scope-a").stage(*args)
+    assert not state_file(state_home).exists()
+
+
+def test_multiple_entries_keep_staging_order_and_filter_by_record():
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, T1, BODY, SECTIONS)
+    store.stage("rec-other", "2026-11-30 elsewhere", BODY, SECTIONS)
+    store.stage(RECORD, T2, BODY, SECTIONS)
+    assert [r["title"] for r in store.entries()] == [T1, "2026-11-30 elsewhere", T2]
+    assert [r["title"] for r in store.entries(RECORD)] == [T1, T2]
+
+
+# Redaction ---------------------------------------------------------------
+
+
+def test_secrets_are_redacted_before_disk_and_in_entries(state_home):
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, f"token: {SECRET}\n", {"Status": f"key {SECRET}"})
+    assert SECRET not in state_file(state_home).read_text()
+    row = store.entries()[0]
+    assert SECRET not in row["body"] and "<REDACTED:" in row["body"]
+    assert SECRET not in row["sections"]["Status"]
+
+
+def test_observed_text_is_compared_raw_never_redacted_into_a_match():
+    store = cs.CheckpointStore("scope-a")
+    staged = store.stage(RECORD, TITLE, f"token: {SECRET}\n", {"Status": f"key {SECRET}"})
+    # The live doc still holds the raw secret: it is not what was intended.
+    store.observe(child_doc(f"token: {SECRET}\n"))
+    assert store.entries()[0]["child"] is None
+    # The doc written from entries() holds the redacted text: it matches.
+    store.observe(child_doc(staged["body"]))
+    assert store.entries()[0]["child"] == "child-1"
+    store.observe(record_doc({"Status": f"key {SECRET}"}))
+    assert len(store.entries()) == 1
+    store.observe(record_doc(staged["sections"]))
+    assert store.entries() == []
+
+
+def test_observed_text_is_not_persisted(state_home):
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    marker = "UNIQUE-OBSERVED-MARKER-41"
+    store.observe(child_doc())
+    store.observe(record_doc({"Status": "stale"}, extra=f"\n{marker}\n"))
+    raw = state_file(state_home).read_text()
+    assert marker not in raw and "Intro line." not in raw
+
+
+# Confirmation ------------------------------------------------------------
+
+
+def test_full_delivery_removes_content(state_home):
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    store.observe(child_doc("\n## Done\r\n\r\n\r\n- wired the store   \r\n- tests green\n\n"))
+    assert store.entries()[0]["url"] == CHILD_URL
+    store.observe(record_doc())
+    assert store.entries() == []
+    raw = state_file(state_home).read_text()
+    assert "wired the store" not in raw and "hook it up" not in raw
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        child_doc(parent="rec-other"),
+        child_doc(parent=None),
+        child_doc(title=TITLE + " (2)"),
+        child_doc(title="2026-11-29 store wired"),
+        child_doc(BODY + "\nextra line"),
+        child_doc("## Done\n\n- wired the store\n- tests green!"),
+        child_doc("## Done\n- wired the store\n- tests green"),  # paragraph break removed
+        child_doc("## Done\n\n  - wired the store\n- tests green"),  # indent changes Markdown
+    ],
+)
+def test_child_not_confirmed_on_any_mismatch(doc):
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    store.observe(doc)
+    assert store.entries()[0]["child"] is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://wiki.example/doc/store-wired-xyz789",
+        "javascript:alert(1)//doc/x",
+        "/doc/store-wired-xyz789",
+        "https://user:pw@wiki.example/doc/store-wired-xyz789",
+        "https://user@wiki.example/doc/store-wired-xyz789",
+        "https://wiki.example/doc/store-wired-xyz789?x=1",
+        "https://wiki.example/doc/store-wired-xyz789#h",
+        "https://wiki.example/collection/store-wired-xyz789",
+        "https://wiki.example/doc/../admin",
+        "https://wiki.example/doc/a b",
+        "https://wiki.example:99999/doc/store-wired-xyz789",
+        "",
+    ],
+)
+def test_child_with_unsafe_url_is_not_confirmed(url):
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    store.observe(child_doc(url=url))
+    assert store.entries()[0]["child"] is None
+
+
+def test_partial_success_survives_restart_then_completes():
+    cs.CheckpointStore("scope-a").stage(RECORD, TITLE, BODY, SECTIONS)
+    cs.CheckpointStore("scope-a").observe(child_doc())
+    cs.CheckpointStore("scope-a").observe(record_doc({"Status": "old", "Next action": "- hook it up"}))
+    rows = cs.CheckpointStore("scope-a").entries()
+    assert len(rows) == 1 and rows[0]["child"] == "child-1"
+    cs.CheckpointStore("scope-a").observe(record_doc())
+    assert cs.CheckpointStore("scope-a").entries() == []
+
+
+def test_record_not_confirmed_before_child_even_if_sections_match():
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    store.observe(record_doc())
+    assert len(store.entries()) == 1
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        record_doc(links=()),
+        record_doc(links=(CHILD_URL + "0",)),
+        record_doc({"Status": SECTIONS["Status"]}),
+        record_doc(extra="\n## Status\n\nduplicate heading\n"),
+        record_doc(extra="\n## Checkpoints\n\nsecond list\n"),
+        record_doc(doc_id="rec-other"),
+        record_doc(checkpoints=f"See {CHILD_URL} for details."),  # prose, not a link
+        record_doc(checkpoints=f"`[cp]({CHILD_URL})`"),  # code span
+        record_doc(checkpoints=f"```\n[cp]({CHILD_URL})\n```"),  # code fence
+        record_doc(checkpoints=f"![img]({CHILD_URL})"),  # image, not a link
+        record_doc(links=(), extra=f"\n## Related\n\n- [cp]({CHILD_URL})\n"),  # link outside Checkpoints
+    ],
+)
+def test_record_not_confirmed_without_a_real_link_or_live_sections(doc):
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    store.observe(child_doc())
+    store.observe(doc)
+    assert len(store.entries()) == 1
+
+
+def test_relative_link_to_child_path_counts():
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    store.observe(child_doc())
+    store.observe(record_doc(links=("/doc/store-wired-xyz789",)))
+    assert store.entries() == []
+
+
+def test_duplicate_titles_under_record_only_matching_body_confirms():
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    store.observe(child_doc("someone else's note", doc_id="dup-1", url="https://wiki.example/doc/dup-1"))
+    assert store.entries()[0]["child"] is None
+    store.observe(child_doc())
+    store.observe(child_doc(doc_id="dup-2", url="https://wiki.example/doc/dup-2"))
+    row = store.entries()[0]
+    assert (row["child"], row["url"]) == ("child-1", CHILD_URL)
+
+
+def test_one_document_never_confirms_two_entries():
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    store.stage("rec-other", TITLE, BODY, SECTIONS)
+    store.observe(child_doc())
+    store.observe(child_doc(parent="rec-other"))
+    assert [r["child"] for r in store.entries()] == ["child-1", None]
+
+
+def test_later_status_does_not_acknowledge_an_unverified_earlier_patch():
+    store = cs.CheckpointStore("scope-a")
+    s2 = {"Status": "second"}
+    store.stage(RECORD, T1, "one", {"Status": "first"})
+    store.stage(RECORD, T2, "two", s2)
+    store.observe(child_doc("two", doc_id="c2", title=T2, url=U2))
+    store.observe(record_doc(s2, links=(U2,)))
+    assert [r["title"] for r in store.entries()] == [T1, T2]  # first never written
+    store.observe(child_doc("one", doc_id="c1", title=T1, url=U1))
+    store.observe(record_doc(s2, links=(U1, U2)))
+    assert [r['title'] for r in store.entries()] == [T1, T2]
+    store.observe(record_doc({'Status': 'first'}, links=(U1, U2)))
+    assert [r['title'] for r in store.entries()] == [T2]
+    store.observe(record_doc(s2, links=(U1, U2)))
+    assert store.entries() == []
+
+
+def test_older_entry_closes_alone_when_newer_is_not_applied():
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, T1, "one", {"Status": "first"})
+    store.stage(RECORD, T2, "two", {"Status": "second"})
+    store.observe(child_doc("one", doc_id="c1", title=T1, url=U1))
+    store.observe(record_doc({"Status": "first"}, links=(U1,)))
+    assert [r["title"] for r in store.entries()] == [T2]
+
+
+def test_restage_after_delivery_is_noop_and_other_intent_conflicts():
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    deliver(store)
+    assert store.stage(RECORD, TITLE, BODY, SECTIONS) is None
+    assert store.entries() == []
+    with pytest.raises(cs.CheckpointConflict):
+        store.stage(RECORD, TITLE, "different", SECTIONS)
+
+
+def test_malformed_observation_is_rejected():
+    store = cs.CheckpointStore("scope-a")
+    with pytest.raises(ValueError):
+        store.observe({"id": "x", "title": "t", "text": None, "url": "u"})
+
+
+# Hold --------------------------------------------------------------------
+
+
+def test_hold_marks_oldest_entry_and_survives_restart():
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, T1, "one", {})
+    store.stage(RECORD, T2, "two", {})
+    assert store.hold(RECORD, True)["title"] == T1
+    assert [r["held"] for r in cs.CheckpointStore("scope-a").entries()] == [True, False]
+    store.hold(RECORD, False)
+    assert [r["held"] for r in store.entries()] == [False, False]
+
+
+def test_hold_does_not_confirm_and_held_entry_still_confirms_from_readback():
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    store.hold(RECORD, True)
+    assert store.entries()[0]["child"] is None
+    deliver(store)
+    assert store.entries() == []
+
+
+def test_hold_without_pending_entry_or_bad_flag_is_refused():
+    store = cs.CheckpointStore("scope-a")
+    with pytest.raises(LookupError):
+        store.hold(RECORD, True)
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    with pytest.raises(ValueError):
+        store.hold(RECORD, "yes")
+    assert store.entries()[0]["held"] is False
+
+
+# Session binding ---------------------------------------------------------
+
+
+def test_bind_roundtrip_clear_and_restart(state_home):
+    store = cs.CheckpointStore("scope-a")
+    session = "session-7f3e-secret-ish"
+    assert store.bound(session) is None
+    store.bind(session, RECORD)
+    assert cs.CheckpointStore("scope-a").bound(session) == RECORD
+    assert store.bound("other-session") is None
+    assert session not in state_file(state_home).read_text()
+    store.bind(session, None)
+    assert store.bound(session) is None
+
+
+def test_bind_is_scoped_and_validated(state_home):
+    a, b = cs.CheckpointStore("scope-a"), cs.CheckpointStore("scope-b")
+    a.bind("s1", RECORD)
+    assert b.bound("s1") is None
+    for session, record in (("", RECORD), ("s1", "bad id"), ("s1", 42), (None, RECORD)):
+        with pytest.raises(ValueError):
+            a.bind(session, record)
+    assert a.bound("s1") == RECORD
+
+
+def test_bindings_do_not_disturb_entries():
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    store.bind("s1", RECORD)
+    deliver(store)
+    assert store.entries() == [] and store.bound("s1") == RECORD
+
+
+# Scope and restart -------------------------------------------------------
+
+
+def test_scopes_are_isolated():
+    a, b = cs.CheckpointStore("scope-a"), cs.CheckpointStore("scope-b")
+    a.stage(RECORD, TITLE, BODY, SECTIONS)
+    b.stage(RECORD, TITLE, BODY, SECTIONS)
+    deliver(a)
+    assert a.entries() == []
+    assert len(b.entries()) == 1 and b.entries()[0]["child"] is None
+
+
+def test_state_of_another_scope_is_refused(state_home):
+    cs.CheckpointStore("scope-a").stage(RECORD, TITLE, BODY, SECTIONS)
+    other = state_file(state_home, "scope-b")
+    other.write_bytes(state_file(state_home).read_bytes())
+    os.chmod(other, 0o600)
+    with pytest.raises(cs.CheckpointStoreError, match="scope"):
+        cs.CheckpointStore("scope-b").entries()
+
+
+def _python(code):
+    return [sys.executable, "-c", f"import sys; sys.path.insert(0, {str(SCRIPTS)!r}); import checkpoint_store as cs\n{code}"]
+
+
+def test_state_survives_a_new_process(state_home):
+    env = {**os.environ, "XDG_STATE_HOME": str(state_home)}
+    subprocess.run(_python(f"cs.CheckpointStore('scope-a').stage({RECORD!r}, {TITLE!r}, 'from child process', {{}})"), env=env, check=True)
+    assert [r["body"] for r in cs.CheckpointStore("scope-a").entries()] == ["from child process"]
+
+
+def test_concurrent_processes_lose_no_entries(state_home):
+    env = {**os.environ, "XDG_STATE_HOME": str(state_home)}
+    code = "s = cs.CheckpointStore('scope-a')\nfor i in range(15): s.stage('rec-{p}', f'2026-11-30 step {{i}}', 'b', {{}})"
+    procs = [subprocess.Popen(_python(code.format(p=p)), env=env) for p in range(4)]
+    assert [p.wait() for p in procs] == [0, 0, 0, 0]
+    rows = cs.CheckpointStore("scope-a").entries()
+    assert len({(r["record"], r["title"]) for r in rows}) == 60
+
+
+# Storage safety ----------------------------------------------------------
+
+
+def test_files_are_private(state_home):
+    cs.CheckpointStore("scope-a").stage(RECORD, TITLE, BODY, SECTIONS)
+    assert state_dir(state_home).stat().st_mode & 0o777 == 0o700
+    assert state_file(state_home).stat().st_mode & 0o777 == 0o600
+    assert not [p for p in state_dir(state_home).iterdir() if ".tmp." in p.name]
+
+
+def test_shared_app_dir_from_default_umask_is_accepted(state_home):
+    app = state_home / cs.APP_DIR
+    app.mkdir(parents=True)
+    os.chmod(app, 0o755)  # as persistence-state.sh and stop_guard leave it
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    assert len(store.entries()) == 1
+    assert state_dir(state_home).stat().st_mode & 0o777 == 0o700
+
+
+def test_writable_shared_app_dir_is_refused(state_home):
+    app = state_home / cs.APP_DIR
+    app.mkdir(parents=True)
+    os.chmod(app, 0o775)
+    with pytest.raises(cs.CheckpointStoreError, match="writable by group or others"):
+        cs.CheckpointStore("scope-a").stage(RECORD, TITLE, BODY, SECTIONS)
+    assert not state_dir(state_home).exists() or not any(state_dir(state_home).iterdir())
+
+
+def test_non_private_store_dir_or_file_is_refused(state_home):
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    os.chmod(state_file(state_home), 0o644)
+    with pytest.raises(cs.CheckpointStoreError, match="group or others"):
+        store.entries()
+    os.chmod(state_file(state_home), 0o600)
+    os.chmod(state_dir(state_home), 0o755)
+    with pytest.raises(cs.CheckpointStoreError, match="group or others"):
+        store.entries()
+
+
+@pytest.mark.parametrize("content", [b"{not json", b"[]", b'{"version": 2}', b"\xff\xfe"])
+def test_malformed_state_fails_visibly_and_is_untouched(state_home, content):
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    path = state_file(state_home)
+    path.write_bytes(content)
+    calls = (
+        store.entries,
+        lambda: store.stage(RECORD, "2026-12-01 next", "b", {}),
+        lambda: store.observe(child_doc()),
+        lambda: store.hold(RECORD, True),
+        lambda: store.bind("s1", RECORD),
+        lambda: store.bound("s1"),
+    )
+    for call in calls:
+        with pytest.raises(cs.CheckpointStoreError, match="malformed"):
+            call()
+    assert path.read_bytes() == content
+
+
+@pytest.mark.parametrize(
+    "tamper,match",
+    [
+        (lambda s: s["entries"][0].update(child="c1"), "together"),
+        (lambda s: s["entries"][0].update(child="c1", url="https://evil.example/x"), "child or url"),
+        (lambda s: s["entries"][0].update(held=1), "held"),
+        (lambda s: s["bindings"].update(k="bad id"), "bindings"),
+        (lambda s: s["entries"].append(dict(s["entries"][0])), "duplicate"),
+    ],
+)
+def test_tampered_state_fails_visibly(state_home, tamper, match):
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    path = state_file(state_home)
+    state = json.loads(path.read_text())
+    tamper(state)
+    path.write_text(json.dumps(state))
+    with pytest.raises(cs.CheckpointStoreError, match=match):
+        store.entries()
+
+
+def test_symlinked_state_file_is_refused(state_home, tmp_path):
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    target = tmp_path / "elsewhere.json"
+    path = state_file(state_home)
+    target.write_bytes(path.read_bytes())
+    os.chmod(target, 0o600)
+    before = target.read_bytes()
+    path.unlink()
+    path.symlink_to(target)
+    with pytest.raises(cs.CheckpointStoreError, match="unsafe state file"):
+        store.entries()
+    with pytest.raises(cs.CheckpointStoreError):
+        store.stage(RECORD, "2026-12-01 next", "b", {})
+    assert path.is_symlink() and target.read_bytes() == before
+
+
+@pytest.mark.parametrize("which", [cs.APP_DIR, cs.STORE_DIR])
+def test_symlinked_state_directory_is_refused(state_home, tmp_path, which):
+    real = tmp_path / "real"
+    real.mkdir(mode=0o700)
+    if which == cs.APP_DIR:
+        state_home.mkdir(parents=True)
+        (state_home / cs.APP_DIR).symlink_to(real)
+    else:
+        (state_home / cs.APP_DIR).mkdir(parents=True, mode=0o700)
+        state_dir(state_home).symlink_to(real)
+    with pytest.raises(cs.CheckpointStoreError, match="unsafe state directory"):
+        cs.CheckpointStore("scope-a").stage(RECORD, TITLE, BODY, SECTIONS)
+    assert list(real.iterdir()) == []
+
+
+def test_symlinked_lock_file_is_refused(state_home, tmp_path):
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    lock = state_file(state_home).with_suffix(".lock")
+    lock.unlink()
+    lock.symlink_to(tmp_path / "victim")
+    with pytest.raises(cs.CheckpointStoreError, match="unsafe lock file"):
+        store.entries()
+    assert not (tmp_path / "victim").exists()
+
+
+def test_relative_state_home_is_refused(monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", "relative/dir")
+    with pytest.raises(cs.CheckpointStoreError, match="absolute"):
+        cs.CheckpointStore("scope-a")
+
+
+def test_failed_write_leaves_previous_state_and_no_temp(state_home, monkeypatch):
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    before = state_file(state_home).read_bytes()
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cs.os, "replace", boom)
+    with pytest.raises(OSError, match="disk full"):
+        store.stage(RECORD, "2026-12-01 next", "b", {})
+    assert state_file(state_home).read_bytes() == before
+    assert not [p for p in state_dir(state_home).iterdir() if ".tmp." in p.name]
+
+
+# Tasks index phase -------------------------------------------------------
+
+TASKS = "tasks-1"
+ROW = "- **[store wired](https://wiki.example/doc/task-r1)** (blocked, 2026-11-30)"
+INDEX = {"id": TASKS, "line": ROW}
+
+
+def index_doc(rows, *, doc_id=TASKS):
+    text = "Intro.\n\n" + "\n".join(rows) + "\n"
+    return {"id": doc_id, "parentDocumentId": None, "title": "Tasks", "text": text, "url": "https://wiki.example/doc/tasks-t1"}
+
+
+def record_under(parent=TASKS, **kw):
+    return record_doc(**kw) | {"parentDocumentId": parent}
+
+
+def staged_with_index(index=INDEX):
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS, index=index)
+    store.observe(child_doc())
+    return store
+
+
+def test_index_entry_exposes_fields_and_default_entry_has_none():
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS, index=INDEX)
+    store.stage("rec-other", TITLE, BODY, SECTIONS)
+    rows = store.entries()
+    assert (rows[0]["index"], rows[0]["record_confirmed"]) == (INDEX, False)
+    assert (rows[1]["index"], rows[1]["record_confirmed"]) == (None, False)
+
+
+def test_index_three_phases_remove_only_after_index_row_survives_restart():
+    store = staged_with_index()
+    store.observe(index_doc([ROW]))  # index before record: not enough
+    assert store.entries()[0]["record_confirmed"] is False
+    store.observe(record_under())
+    rows = cs.CheckpointStore("scope-a").entries()
+    assert len(rows) == 1 and rows[0]["record_confirmed"] is True
+    cs.CheckpointStore("scope-a").observe(index_doc(["- other row", ROW]))
+    assert cs.CheckpointStore("scope-a").entries() == []
+    assert cs.CheckpointStore("scope-a").stage(RECORD, TITLE, BODY, SECTIONS, index=INDEX) is None
+
+
+@pytest.mark.parametrize("parent", [None, "tasks-2", RECORD])
+def test_index_record_under_wrong_parent_is_not_confirmed(parent):
+    store = staged_with_index()
+    store.observe(record_under(parent))
+    assert store.entries()[0]["record_confirmed"] is False
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        index_doc([ROW], doc_id="tasks-2"),
+        index_doc([ROW, ROW]),
+        index_doc([ROW.replace("blocked", "active")]),
+        index_doc([ROW + " extra"]),
+        index_doc(["  " + ROW]),
+        index_doc([]),
+        index_doc([f"`{ROW}`"]),
+        index_doc(["```", ROW, "```"]),
+    ],
+)
+def test_index_not_confirmed_without_exactly_one_intended_row(doc):
+    store = staged_with_index()
+    store.observe(record_under())
+    store.observe(doc)
+    rows = store.entries()
+    assert len(rows) == 1 and rows[0]["record_confirmed"] is True
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        ROW,
+        ROW + "   ",
+        "* " + ROW[2:],
+        "+ " + ROW[2:],
+        "- __[store wired](https://wiki.example/doc/task-r1)__ (blocked, 2026-11-30)",
+    ],
+)
+def test_index_accepts_outline_equivalent_bullet_and_strong_spellings(row):
+    store = staged_with_index()
+    store.observe(record_under())
+    store.observe(index_doc([row]))
+    assert store.entries() == []
+
+
+def test_index_does_not_close_a_later_entry_first():
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, T1, "one", {"Status": "first"}, index={"id": TASKS, "line": "- row one"})
+    store.stage(RECORD, T2, "two", {"Status": "second"}, index={"id": TASKS, "line": "- row two"})
+    store.observe(index_doc(["- row two"]))
+    assert [r["title"] for r in store.entries()] == [T1, T2]
+
+
+def test_index_is_part_of_intent():
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS, index=INDEX)
+    assert store.stage(RECORD, TITLE, BODY, SECTIONS, index=dict(INDEX))["index"] == INDEX
+    for other in (None, {"id": TASKS, "line": ROW + "!"}, {"id": "tasks-2", "line": ROW}):
+        with pytest.raises(cs.CheckpointConflict):
+            store.stage(RECORD, TITLE, BODY, SECTIONS, index=other)
+
+
+def test_default_intent_digest_is_unchanged(state_home):
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    deliver(store)
+    state = json.loads(state_file(state_home).read_text())
+    assert state["delivered"][cs._digest(RECORD, TITLE)] == cs._digest(RECORD, TITLE, BODY, SECTIONS)
+
+
+def test_index_row_is_redacted(state_home):
+    store = cs.CheckpointStore("scope-a")
+    row = store.stage(RECORD, TITLE, BODY, SECTIONS, index={"id": TASKS, "line": f"- task {SECRET}"})["index"]["line"]
+    assert SECRET not in row and SECRET not in state_file(state_home).read_text()
+
+
+@pytest.mark.parametrize(
+    "index",
+    [
+        {"id": TASKS},
+        {"id": TASKS, "line": ROW, "x": 1},
+        {"id": "bad id", "line": ROW},
+        {"id": TASKS, "line": "a\nb"},
+        {"id": TASKS, "line": "  "},
+        "tasks-1",
+    ],
+)
+def test_invalid_index_is_rejected(index, state_home):
+    with pytest.raises(ValueError):
+        cs.CheckpointStore("scope-a").stage(RECORD, TITLE, BODY, SECTIONS, index=index)
+    assert not state_file(state_home).exists()
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        lambda e: e.update(record_confirmed=True, index=None),
+        lambda e: e.update(record_confirmed="yes"),
+        lambda e: e.update(index={"id": "bad id", "line": ROW}),
+        lambda e: e.pop("record_confirmed"),
+    ],
+)
+def test_tampered_index_state_fails_visibly(state_home, tamper):
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS, index=INDEX)
+    path = state_file(state_home)
+    state = json.loads(path.read_text())
+    tamper(state["entries"][0])
+    path.write_text(json.dumps(state))
+    with pytest.raises(cs.CheckpointStoreError, match="malformed"):
+        store.entries()

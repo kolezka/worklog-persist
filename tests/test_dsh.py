@@ -140,8 +140,9 @@ def test_adapter_registers_skill_commands_and_hooks_with_real_bodies(installed):
     assert list(seen["skills"]) == ["worklog-persist"]
     skill_body = (ROOT / "skills/worklog-persist/SKILL.md").read_text().split("\n---\n", 1)[1].strip()
     assert skill_body.splitlines()[0] in seen["skills"]["worklog-persist"]
-    # hooks.json declares SessionStart and Stop; disposal cleans up per-agent state.
-    assert set(seen["events"]) == {"agent/created", "agent/turn-stopping", "agent/disposed"}
+    assert set(seen["events"]) == {
+        "agent/created", "agent/turn-stopping", "agent/disposed", "tools/pre-execute", "tools/post-execute",
+    }
 
 
 def test_check_rejects_an_adapter_without_its_dependency(tmp_path):

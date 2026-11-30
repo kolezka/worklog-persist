@@ -3,11 +3,6 @@ name: complete
 description: Record the real completion result of a work item in Outline.
 ---
 
-Run the worklog-persist skill's **complete** step.
+Run the worklog-persist skill's **complete** step and proactive checkpoint protocol. If a target is missing, run start, never skip the write. Compact an oversized record as in the skill's "Compacting an oversized record". The record's line in the `Tasks` parent body carries the status flag. Each child includes `Record: [<slug>](<record url>)`. Resolve and watch the existing record, then stage a redacted final child with verification commands and decoded outcomes, relevant links, closed items and a record backlink. Include all changed sections except Checkpoints, including Status `complete` and Next action `None`.
 
-1. Availability check; resolve identity; locate the existing record at `record_path`. If the record, its folder or the collection is missing, run **start** first (it bootstraps them); never skip the write.
-2. Create a final checkpoint child doc under the record (title `<YYYY-MM-DD> complete`): the verification commands run and their decoded outcomes, links to the merged commit/PR/pipeline, closed items, and a back-link `Record: [<slug>](<record url>)`.
-3. **Do not mark complete merely because files changed.** Only claim completion for acceptance criteria that were verified; list any that were not.
-4. Patch the record with `editMode: "patch"`: Status `complete`, Next action `None`, Checkpoints, `Last updated:`. Closed items move to the child doc instead of being deleted. Redact via `scripts/redact.py`; patch the record's line in the `Tasks` parent body to `(done, <YYYY-MM-DD>)`. A record over about 4,000 characters is compacted first (skill: "Compacting an oversized record").
-
-Confirm from the Outline response before reporting completion. Do not `fetch` the record again just to verify.
+**Do not mark complete merely because files changed.** Only claim completion for acceptance criteria actually verified; list unchecked criteria. Reconcile ordered pending entries, listing all child pages and reading a unique existing child before creating or updating it. Stop on ambiguous, multiple or conflicting matches. Fetch the child by ID to confirm history first. Then patch the record, including the link, and fetch the record by ID. Skip confirmed steps. Stage the Tasks parent ID and exact final row in `index` for the `done` flag. Confirm the row by fetching the parent after record confirmation. Resume only the index step once the record is confirmed. A write receipt is not confirmation. Leave the session when done; pending entries remain.

@@ -43,7 +43,11 @@ from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-WRITE_RE = re.compile(r"^mcp__.*outline.*__(create_document|update_document)$")
+OUTLINE_TOOL_RE = re.compile(r"(mcp__(?:outline|plugin_worklog-persist_outline)__)(create_document|update_document|fetch)")
+TASK_HEADINGS = (
+    "Objective", "Status", "Decisions", "Verified facts", "Blockers",
+    "Next action", "Checkpoints", "Related",
+)
 # A command that ships work. git push behind any number of `-C <dir>` /
 # `-c key=value` options (`\b...\b(?!-)` skips `push-tree`, a dry run is not a
 # push), a PR opened or merged, a release, a package publish, or a deploy.
@@ -100,43 +104,154 @@ def is_unattended():
     return os.environ.get("CLAUDE_CODE_ENTRYPOINT") in UNATTENDED_ENTRYPOINTS
 
 
-def load_tool_uses(transcript_path):
-    """Ordered (name, input, id, timestamp) for every non-sidechain assistant tool_use.
+def nonempty_string(value):
+    return isinstance(value, str) and bool(value.strip())
 
-    Unparsable lines are skipped, never fatal: a transcript is append-only JSONL
-    that may contain a partial last line.
-    """
+
+def markdown(value):
+    return value.replace("\r\n", "\n").strip("\n")
+
+
+def task_body(body):
+    lines = body.splitlines()
+    if not lines or not lines[0].startswith("Repo: ") or not lines[0][6:].strip():
+        return False
+    date = next((line.strip() for line in lines[1:] if line.strip()), "")
+    return (re.fullmatch(r"Last updated: \d{4}-\d{2}-\d{2}", date)
+            and tuple(line[3:].rstrip() for line in lines if line.startswith("## ")) == TASK_HEADINGS)
+
+
+def write_request(action, args):
+    if not nonempty_string(args.get("text")):
+        return False
+    if action == "create_document":
+        return (nonempty_string(args.get("title"))
+                and nonempty_string(args.get("parentDocumentId"))
+                and task_body(markdown(args["text"])))
+    if not nonempty_string(args.get("id")):
+        return False
+    mode = args.get("editMode", "replace")
+    if mode == "replace":
+        return task_body(markdown(args["text"]))
+    return (mode == "patch" and nonempty_string(args.get("findText"))
+            and markdown(args["text"]) != markdown(args["findText"]))
+
+
+def decode_outline_result(content):
+    """Read the JSON metadata block separately from any Markdown body blocks."""
+    if isinstance(content, str):
+        content = [{"type": "text", "text": content}]
+    if not isinstance(content, list) or not content or any(
+        not isinstance(block, dict) or block.get("type") != "text"
+        or not isinstance(block.get("text"), str) for block in content
+    ):
+        return None
+    try:
+        payload = json.loads(content[0]["text"])
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return payload, [block["text"] for block in content[1:]]
+
+
+def result_matches_write(action, args, expected_id, payload, body_blocks):
+    doc = payload.get("document")
+    if not isinstance(doc, dict) or doc.get("id") != expected_id:
+        return False
+    body = "\n".join(body_blocks) if body_blocks else doc.get("text")
+    if not nonempty_string(body):
+        return False
+    body = markdown(body)
+    if not task_body(body):
+        return False
+    expected = markdown(args["text"])
+    if action == "create_document":
+        return (doc.get("title") == args["title"]
+                and doc.get("parentDocumentId") == args["parentDocumentId"]
+                and body == expected)
+    if args.get("editMode") != "patch":
+        return body == expected
+    # Match complete lines, excluding the replacement itself when checking the old text.
+    before, found, after = f"\n{body}\n".partition(f"\n{expected}\n")
+    old = f"\n{markdown(args['findText'])}\n"
+    return bool(found) and old not in before + "\n" and old not in "\n" + after
+
+
+def load_transcript(transcript_path):
+    """Return main-chain tool uses and the last confirmed write's tool_use index."""
     tool_uses = []
+    pending = {}
+    writes_by_record = {}
+    confirmed = set()
+    rejected = set()
     with open(transcript_path, "r", encoding="utf-8", errors="replace") as fh:
         for line in fh:
-            line = line.strip()
-            if not line:
-                continue
             try:
                 rec = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(rec, dict) or rec.get("isSidechain") is True:
                 continue
-            if rec.get("type") != "assistant":
+            kind, message = rec.get("type"), rec.get("message")
+            if not isinstance(message, dict) or not isinstance(message.get("content"), list):
                 continue
-            content = (rec.get("message") or {}).get("content")
-            if not isinstance(content, list):
-                continue
-            for item in content:
-                if isinstance(item, dict) and item.get("type") == "tool_use":
-                    tool_uses.append((item.get("name") or "", item.get("input") or {},
-                                      item.get("id"), rec.get("timestamp")))
-    return tool_uses
-
-
-def last_write_index(tool_uses):
-    """Index of the last Outline write tool_use, or -1 if there was none."""
-    last = -1
-    for idx, (name, _input, _id, _ts) in enumerate(tool_uses):
-        if WRITE_RE.match(name):
-            last = idx
-    return last
+            for item in message["content"]:
+                if not isinstance(item, dict):
+                    continue
+                if kind == "assistant" and item.get("type") == "tool_use":
+                    name, args, tid = item.get("name"), item.get("input", {}), item.get("id")
+                    if not nonempty_string(name) or not isinstance(args, dict):
+                        continue
+                    match = OUTLINE_TOOL_RE.fullmatch(name)
+                    if match and not nonempty_string(tid):
+                        continue
+                    idx = len(tool_uses)
+                    tool_uses.append((name, args, tid, rec.get("timestamp")))
+                    if not match:
+                        continue
+                    prefix, action = match.groups()
+                    if action == "fetch":
+                        record_id = args.get("id")
+                        if args.get("resource") == "document" and nonempty_string(record_id):
+                            write_idx = writes_by_record.get((prefix, record_id))
+                            if write_idx is not None:
+                                pending[tid] = (action, write_idx, record_id)
+                    elif write_request(action, args):
+                        record_id = args["id"] if action == "update_document" else None
+                        pending[tid] = (action, idx, record_id)
+                        if record_id is not None:
+                            writes_by_record[prefix, record_id] = idx
+                elif kind == "user" and item.get("type") == "tool_result":
+                    tid = item.get("tool_use_id")
+                    active = pending.pop(tid, None) if nonempty_string(tid) else None
+                    if active is None:
+                        continue
+                    action, idx, record_id = active
+                    if item.get("is_error") or item.get("isError"):
+                        if action != "fetch":
+                            rejected.add(idx)
+                        continue
+                    decoded = decode_outline_result(item.get("content"))
+                    if decoded is None:
+                        continue
+                    payload, body_blocks = decoded
+                    if payload.get("error") or payload.get("isError") or payload.get("success", True) is not True:
+                        if action != "fetch":
+                            rejected.add(idx)
+                        continue
+                    name, args, _, _ = tool_uses[idx]
+                    prefix, write_action = OUTLINE_TOOL_RE.fullmatch(name).groups()
+                    if action == "create_document":
+                        # Create receipts assign the ID but don't contain the saved body.
+                        record_id = payload.get("id")
+                        if (payload.get("success") is True and nonempty_string(record_id)
+                                and payload.get("title") == args["title"]):
+                            writes_by_record[prefix, record_id] = idx
+                    elif result_matches_write(write_action, args, record_id, payload, body_blocks):
+                        confirmed.add(idx)
+    # A later fetch can confirm the write, but doesn't advance its shipment cutoff or cooldown.
+    return tool_uses, max(confirmed - rejected, default=-1)
 
 
 def marker_index(tool_uses, marker_id):
@@ -266,10 +381,9 @@ def run(data):
 
     cooldown_sec = env_int("WORKLOG_STOP_COOLDOWN_MIN", DEFAULT_COOLDOWN_MIN) * 60
 
-    tool_uses = load_tool_uses(transcript_path)
+    tool_uses, last_write = load_transcript(transcript_path)
     session_id = data.get("session_id")
     found = marker_index(tool_uses, read_marker(session_id))
-    last_write = last_write_index(tool_uses)
     start = max((found + 1) if found is not None else 0, last_write + 1)
     subset = tool_uses[start:]
     if not has_shipped(subset):

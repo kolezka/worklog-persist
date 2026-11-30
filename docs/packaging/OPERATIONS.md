@@ -1,7 +1,7 @@
 ---
 block: packaging
 doc: OPERATIONS
-verified_against: dde68bc
+verified_against: e2d109c
 verified_on: 2026-11-20
 ---
 
@@ -48,8 +48,8 @@ non-interactive), which calls `` `install.sh::"claude plugin uninstall"` ``
 CLI level. This is a different, coarser switch than the automatic-persistence
 off switch documented in
 [`session-hook/OPERATIONS.md`](../session-hook/OPERATIONS.md), which silences
-both hooks, the SessionStart reminder and the Stop guard, without uninstalling or
-disabling the plugin itself `[verified: scripts/stop_guard.py::persistence_is_off()]`.
+automatic SessionStart, checkpoint and Stop hooks without uninstalling or
+disabling the plugin itself (`scripts/checkpoint.py::main()`) `[assumption]`.
 
 ## Stuck states
 

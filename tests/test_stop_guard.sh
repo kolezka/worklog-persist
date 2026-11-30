@@ -75,18 +75,129 @@ edits() {
   local i
   for i in $(seq 1 "$1"); do edit_line "$2-$i"; done
 }
-# An Outline write made $1 minutes ago, stamped the way Claude Code stamps records.
+# A task-record write $1 minutes ago, with transcript variants selected by $2.
 write_line() {
-  python3 -c '
+  python3 - "$1" "${2:-update}" <<'PY'
 import datetime, json, sys
-ts = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=float(sys.argv[1]))
-print(json.dumps({
-    "type": "assistant",
-    "timestamp": ts.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
-    "message": {"content": [{"type": "tool_use", "id": "w-" + sys.argv[1],
-                             "name": "mcp__outline__update_document", "input": {}}]},
-}))
-' "$1"
+
+minutes, case = sys.argv[1:]
+ts = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=float(minutes))
+stamp = ts.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+before = """Repo: demo (Example), branch feature, worktree demo
+
+Last updated: 2026-01-01
+
+## Objective
+Ship the fix.
+
+## Status
+active
+
+## Decisions
+Use a focused regression test.
+
+## Verified facts
+The guard now checks the result.
+
+## Blockers
+None
+
+## Next action
+Run the focused test.
+
+## Checkpoints
+None
+
+## Related
+None"""
+old = "## Status\nactive"
+new = "## Status\ncomplete"
+after = before.replace(old, new)
+args = {"id": "record", "editMode": "patch", "findText": old, "text": new}
+doc = {"id": "record", "title": "fix-guard", "parentDocumentId": "tasks", "text": after}
+prefix = "mcp__outline__"
+method = "update_document"
+if case in ("plugin-create", "create-receipt", "create-wrong-fetch"):
+    prefix = "mcp__plugin_worklog-persist_outline__"
+    method = "create_document"
+    args = {"title": doc["title"], "parentDocumentId": "tasks", "text": after}
+elif case == "lookalike":
+    prefix = "mcp__not_outline__"
+elif case == "wrong-record":
+    doc["id"] = "other-record"
+elif case == "wrong-body":
+    doc["text"] = after.replace("complete\n", "completed\n")
+elif case == "metadata-only":
+    args = {"id": "record", "title": doc["title"]}
+elif case == "replace-body":
+    args = {"id": "record", "editMode": "replace", "text": after}
+elif case == "metadata-echo":
+    doc.update(title=new, text=before)
+elif case == "no-op":
+    args["text"] = old
+    doc["text"] = before
+elif case == "unrelated":
+    doc["text"] = f"# Notes\n\n{new}\n"
+elif case == "child":
+    method = "create_document"
+    doc.update(id="checkpoint", title="2026-01-01 work shipped", parentDocumentId="record",
+               text="Record: [fix-guard](/doc/record)\n\nShipped the fix.")
+    args = {k: doc[k] for k in ("title", "parentDocumentId", "text")}
+
+
+def event(kind, block, sidechain=False):
+    print(json.dumps({"type": kind, "isSidechain": sidechain, "timestamp": stamp,
+                      "message": {"role": kind, "content": [block]}}))
+
+
+def use(tool, tool_args, tid, sidechain=False):
+    block = {"type": "tool_use", "name": prefix + tool, "input": tool_args}
+    if tid is not None:
+        block["id"] = tid
+    event("assistant", block, sidechain)
+
+
+def result(tid, texts, error=False, sidechain=False):
+    event("user", {"type": "tool_result", "tool_use_id": tid, "is_error": error,
+                   "content": [{"type": "text", "text": text} for text in texts]}, sidechain)
+
+
+if case == "early-fetch":
+    use("fetch", {"resource": "document", "id": "record"}, "f")
+use(method, args, None if case == "missing-id" else "w", case == "sidechain")
+receipt = json.dumps({"success": True, "id": doc["id"], "title": doc["title"],
+                      "url": "/doc/fix-guard", "breadcrumb": "Example > demo > Tasks > fix-guard"})
+meta = {"document": {k: v for k, v in doc.items() if k != "text"},
+        "breadcrumb": "Example > demo > Tasks > fix-guard"}
+payload = [json.dumps(meta), doc["text"]]
+if case in ("plugin-create", "fetch", "bare-fetch", "rejected-fetch", "unpaired-fetch",
+            "wrong-fetch", "early-fetch", "create-wrong-fetch", "child", "failed-payload", "malformed-fetch",
+            "late-fetch"):
+    if case != "bare-fetch":
+        result("w", [json.dumps({"success": False}) if case == "failed-payload" else receipt],
+               case == "rejected-fetch")
+    if case == "late-fetch":
+        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
+        event("assistant", {"type": "tool_use", "id": "later-ship", "name": "Bash",
+                            "input": {"command": "git push origin main"}})
+    if case not in ("unpaired-fetch", "early-fetch"):
+        fetch_args = {"id": "other-record" if case == "wrong-fetch" else doc["id"]}
+        if case != "malformed-fetch":
+            fetch_args["resource"] = "document"
+        use("fetch", fetch_args, "f")
+    if case == "create-wrong-fetch":
+        meta["document"]["id"] = "other-record"
+        payload[0] = json.dumps(meta)
+    result("f", payload)
+elif case == "create-receipt":
+    result("w", [receipt])
+elif case == "replace-body":
+    result("w", [json.dumps({**meta, "document": doc})])
+elif case not in ("bare", "missing-id"):
+    result("wrong-tool-id" if case == "uncorrelated" else "w",
+           ["not JSON"] if case == "malformed" else payload,
+           case == "rejected", case in ("sidechain", "sidechain-result"))
+PY
 }
 # Backdate a session's marker by $2 minutes, as if its last block was that long ago.
 # The marker path comes from the hook itself, not restated here.
@@ -131,7 +242,7 @@ commit_line "tu-commit" > "$t_commit"
 
 # Fixture: a commit, then a user-scope Outline update_document.
 t_edit_then_write="$tmp/edit_then_write.jsonl"
-{ edits 5 ew; commit_line "ew-commit"; printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__outline__update_document","input":{}}]}}'; } > "$t_edit_then_write"
+{ edits 5 ew; commit_line "ew-commit"; write_line 0; } > "$t_edit_then_write"
 
 # Fixture: the same blocking work, but done on subagent (sidechain) transcript lines.
 t_sidechain="$tmp/sidechain.jsonl"
@@ -139,7 +250,7 @@ t_sidechain="$tmp/sidechain.jsonl"
 
 # Fixture: a commit, then a plugin-scoped Outline write (not the bare mcp__outline__ prefix).
 t_plugin_write="$tmp/plugin_write.jsonl"
-{ edits 5 pw; commit_line "pw-commit"; printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__plugin_worklog-persist_outline__create_document","input":{}}]}}'; } > "$t_plugin_write"
+{ edits 5 pw; commit_line "pw-commit"; write_line 0 plugin-create; } > "$t_plugin_write"
 
 # Fixture: unparsable content, must never crash the hook.
 t_garbage="$tmp/garbage.jsonl"
@@ -218,6 +329,24 @@ check "sidechain only: silent" "$out" ""
 # Case 7: a plugin-prefixed Outline write counts as a write, clearing the slate.
 out="$(run_guard "$t_plugin_write" false "case7")"
 check "plugin-prefixed write: silent" "$out" ""
+
+# Only decoded evidence from the main transcript can clear the shipment.
+for kind in bare rejected malformed uncorrelated missing-id wrong-record wrong-body metadata-only \
+    metadata-echo no-op unrelated child sidechain sidechain-result lookalike rejected-fetch \
+    unpaired-fetch wrong-fetch early-fetch create-receipt create-wrong-fetch failed-payload malformed-fetch; do
+  t="$tmp/evidence-$kind.jsonl"
+  { commit_line "shipped"; write_line 5 "$kind"; } > "$t"
+  check "evidence: $kind does not clear shipment" "$(run_guard "$t" false "evidence-$kind" | decision)" "block"
+done
+for kind in fetch bare-fetch replace-body; do
+  t="$tmp/evidence-$kind.jsonl"
+  { commit_line "shipped"; write_line 5 "$kind"; } > "$t"
+  check "evidence: $kind confirms the record body" "$(run_guard "$t" false "evidence-$kind")" ""
+done
+t_late_fetch="$tmp/evidence-late-fetch.jsonl"
+write_line 100 late-fetch > "$t_late_fetch"
+check "evidence: later fetch does not move shipment cutoff or cooldown" \
+  "$(run_guard "$t_late_fetch" false evidence-late-fetch | decision)" "block"
 
 # Case 8: a garbage transcript must never crash the hook; unparsable lines are
 # skipped, so with no real tool_use found the result is a silent allow.

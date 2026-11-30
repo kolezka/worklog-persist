@@ -1,5 +1,5 @@
 {
-  "description": "Injects the Outline durable-memory rule at session start, and blocks Stop once when a push, PR or release has not been persisted. Both are gated by WORKLOG_HOOK_OFF and the persisted off-state file, and skip silently when disabled.",
+  "description": "Track pending checkpoints for enrolled tasks, reconcile Outline readbacks and prompt at material results. The Stop guard remains a shipping fallback. Automatic hooks respect the off switch.",
   "modules": [
     "./register.tsx"
   ],
@@ -13,8 +13,24 @@
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/session-start.sh\""
           }
         ]
+      },
+      {
+        "matcher": "startup|clear|compact|resume",
+        "hooks": [{"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.sh\" hook"}]
       }
     ],
+    "PreToolUse": [{
+      "matcher": "^mcp__(outline|plugin_worklog-persist_outline)__(create_document|update_document)$",
+      "hooks": [{"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.sh\" hook"}]
+    }],
+    "PostToolUse": [{
+      "matcher": "^(Bash|TaskOutput|Agent|mcp__.*)$",
+      "hooks": [{"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.sh\" hook"}]
+    }],
+    "PostToolUseFailure": [{
+      "matcher": "^(Bash|TaskOutput|Agent|mcp__.*)$",
+      "hooks": [{"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.sh\" hook"}]
+    }],
     "Stop": [
       {
         "matcher": "*",

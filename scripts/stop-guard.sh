@@ -9,5 +9,9 @@
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-python3 "$here/stop_guard.py" || true
+if command -v uv >/dev/null 2>&1; then
+  uv run --no-config --no-project --offline python -I "$here/stop_guard.py" || true
+else
+  python3 -I "$here/stop_guard.py" || true
+fi
 exit 0

@@ -1,7 +1,7 @@
 ---
 block: session-hook
 doc: CONTRACTS
-verified_against: dde68bc
+verified_against: e2d109c
 verified_on: 2026-11-20
 ---
 
@@ -168,6 +168,32 @@ enforcement: `tests/test_offswitch.sh::"env override status"` and
   `tests/test_offswitch.sh::"env override silences hook"`, run-time checks in
   the offline suite.
 
+## Proactive checkpoint working-tree contract
+
+The working tree registers SessionStart, PreToolUse, PostToolUse and
+PostToolUseFailure for `scripts/checkpoint.py::run_hook()` [assumption]. It prompts
+for material results, refuses specified held or already-confirmed child writes,
+and observes supported document fetch results without granting permission [assumption].
+The independent Stop guard remains a shipping fallback [assumption]. Off and
+unattended runs stay silent; reads and trivia do not enroll [assumption].
+
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/checkpoint.sh" VERB SESSION [RECORD_ID]`
+binds a known record with `watch`, accepts redacted JSON on stdin with `stage`,
+exposes ordered `pending` entries, and offers `hold`, `resume` and `leave`
+(`scripts/checkpoint.py::main()`) [assumption]. A stage contains the dated stable
+title, history body with backlink and all changed state sections except Checkpoints;
+the child link is checked separately (`scripts/checkpoint_store.py::stage()`) [assumption].
+The store confirms matching observed child and record read-back, not a write receipt
+(`scripts/checkpoint_store.py::observe()`) [assumption]. When host result
+integration is unavailable, confirmation is unknown [inferred].
+
+For a status change, stage the Tasks parent ID and exact final row; after record
+confirmation, the entry remains pending until a matching parent fetch, and only
+the index step is retried (`scripts/checkpoint_store.py::observe()`) [assumption].
+
+enforcement: `tests/test_proactive_checkpoint.py` and `tests/test_checkpoint_store.py`
+are offline working-tree test harnesses; they do not establish a live end-to-end result [assumption].
+
 ## `scripts/stop-guard.sh` output contract
 
 ### Prints `{"decision":"block","reason":...}` or nothing, always exit `0`
@@ -182,7 +208,7 @@ enforcement: `tests/test_stop_guard.sh` (test suite only).
 ### When it blocks
 
 It blocks only when the non-sidechain tool calls after the later of the last
-Outline write and the session marker include a `Bash` command that ships work:
+qualifying confirmed task-record write and the session marker include a `Bash` command that ships work (`scripts/stop_guard.py::load_transcript()`) [assumption]. A tool name alone is not confirmation: requests and successful matching task-record results or subsequent fetches are correlated [assumption]. This Stop heuristic is independent of the checkpoint store's read-back requirement [assumption]. Shipping commands include:
 `git push` (not `--dry-run`), `gh pr create`/`merge`, `gh release create`, a
 package publish, or a deploy. A local `git commit` does not count (`scripts/stop_guard.py::SHIP_RE`,
 `scripts/stop_guard.py::has_shipped()`) `[verified]`. Edits and long runs of
