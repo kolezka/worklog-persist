@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Drive the local outbox. The agent is the only writer to Outline."""
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -67,6 +68,29 @@ def fetched(data):
     return None
 
 
+def cue_mark(store, session):
+    key = hashlib.sha256(json.dumps([store.scope, session], ensure_ascii=False).encode()).hexdigest()
+    return state_home() / 'checkpoints' / f'cue-{key}'
+
+
+def cue_once(store, session, record, entries, message):
+    """Repeat the pending cue only when the pending state changed since this session last saw it."""
+    head = entries[0]
+    state = json.dumps([record, len(entries), head['title'], head['child'], head['record_confirmed']])
+    mark = cue_mark(store, session)
+    try:
+        if mark.read_text() == state:
+            return None
+    except FileNotFoundError:
+        pass
+    tmp = mark.with_name(f'{mark.name}.{os.getpid()}')
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w') as fh:
+        fh.write(state)
+    os.replace(tmp, mark)
+    return message
+
+
 def context(event, message):
     return {'hookSpecificOutput': {'hookEventName': event, 'additionalContext': message}}
 
@@ -104,6 +128,8 @@ def run_hook(data):
     if store is None:
         return None
     if event == 'SessionStart':
+        # Startup, /clear and compaction drop earlier cues from context.
+        cue_mark(store, session).unlink(missing_ok=True)
         notice = (f'For resumable work only, after resolving the existing task record, run '
                   f'bash "${{CLAUDE_PLUGIN_ROOT}}/scripts/checkpoint.sh" watch {session} RECORD_ID. '
                   'On material results use the checkpoint protocol without waiting for a save request.')
@@ -157,7 +183,9 @@ def run_hook(data):
             return None
         if action in ('create_document', 'update_document'):
             return context(event, 'Delivery is still pending. Fetch the document by ID; a write receipt alone is not confirmation.')
-        return context(event, 'Checkpoint pending. Inspect pending and resume only the missing step once its blocker clears; do not retry on a timer.')
+        message = cue_once(store, session, record, entries, 'Checkpoint pending. Inspect pending and resume only the missing step once its blocker clears; do not retry on a timer.')
+        return context(event, message) if message else None
+    cue_mark(store, session).unlink(missing_ok=True)
     if not action and event in ('PostToolUse', 'PostToolUseFailure'):
         if tool == 'Bash' and args.get('run_in_background'):
             return context(event, 'Checkpoint only the request state if material; background dispatch is not completion. Follow up on the later result.')
