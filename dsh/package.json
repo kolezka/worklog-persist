@@ -1,6 +1,6 @@
 {
   "name": "@kolezka/worklog-persist-dsh",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "private": true,
   "description": "DeepSeek Harness adapter for the worklog-persist Claude Code plugin",
   "type": "module",
