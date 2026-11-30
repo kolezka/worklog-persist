@@ -1,7 +1,7 @@
 ---
 block: _root
 doc: CONVENTIONS
-verified_against: e2d109c
+verified_against: 93fc7c2
 verified_on: 2026-11-20
 ---
 
@@ -70,7 +70,7 @@ Every file. *(tested)*
 ---
 block: session-hook                 # must equal the folder path under docs/
 doc: CONTRACTS                      # must equal the file name
-verified_against: e2d109c
+verified_against: 93fc7c2
 verified_on: 2026-10-18
 owns: [hooks/, scripts/session-start.sh]   # README.md only
 depends_on: [persistence-protocol]         # README.md only

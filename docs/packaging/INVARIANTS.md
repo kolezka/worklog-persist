@@ -1,7 +1,7 @@
 ---
 block: packaging
 doc: INVARIANTS
-verified_against: e2d109c
+verified_against: 93fc7c2
 verified_on: 2026-11-20
 ---
 
