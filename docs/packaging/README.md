@@ -1,7 +1,7 @@
 ---
 block: packaging
 doc: README
-verified_against: c9461e3
+verified_against: 54f0890
 verified_on: 2026-11-20
 owns: [.claude-plugin/, .mcp.json, dsh/, install.sh, Makefile, pyproject.toml, uv.lock, .gitignore, renovate.json]
 depends_on: [session-hook, persistence-protocol]

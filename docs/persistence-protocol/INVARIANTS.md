@@ -1,7 +1,7 @@
 ---
 block: persistence-protocol
 doc: INVARIANTS
-verified_against: c9461e3
+verified_against: 54f0890
 verified_on: 2026-11-20
 ---
 

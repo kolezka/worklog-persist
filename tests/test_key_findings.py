@@ -122,6 +122,16 @@ def test_supersession_retry_requires_the_recorded_proof():
     refuse(without_history, {**candidate, "evidence": finding()["evidence"]}, "supersession_conflict")
 
 
+def test_retry_compares_evidence_code_spans_literally():
+    body = apply("", plan("", finding()))
+    candidate = finding(status="superseded", date="2026-12-03", verified_against="reader_v2",
+                        evidence=URL + "/reader_v2", reason="Verified on reader_v2.")
+    stored = apply(body, plan(body, candidate))
+    for value in (candidate["evidence"], candidate["verified_against"]):
+        refuse(stored.replace(f"`{value}`", "`" + value.replace("_", "\\_") + "`"),
+               candidate, "supersession_conflict")
+
+
 def test_indented_code_does_not_hide_a_managed_heading():
     entry = apply("", plan("", finding()))
     body = "    ```\n\n" + entry + "\n    ```\n"

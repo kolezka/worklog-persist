@@ -1,7 +1,7 @@
 ---
 block: persistence-protocol
 doc: README
-verified_against: c9461e3
+verified_against: 54f0890
 verified_on: 2026-11-20
 owns: [skills/, commands/, scripts/resolve-context.sh, scripts/resolve_context.py, scripts/config-add.sh, scripts/config_add.py, scripts/redact.py, scripts/search_dates.py, scripts/key_findings.py]
 depends_on: [packaging]

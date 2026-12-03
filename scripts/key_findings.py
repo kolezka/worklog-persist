@@ -191,13 +191,14 @@ def plan(body, finding) -> dict:
             raise Refusal("claim_mismatch", "supersession must name the recorded claim")
         if not reason:
             raise Refusal("reason_required", "supersession requires a reason")
-        proof = f"superseded, evidence `{f['evidence']}` verified against `{f['verified_against']}`; reason: {reason}"
+        proof = f"superseded, evidence `{f['evidence']}` verified against `{f['verified_against']}`; reason: "
         if old["status"] == "superseded":
-            if not history or _unescape(history[-1]) != f"{old['date']} {proof}":
+            prefix = f"{old['date']} {proof}"
+            if not history or not history[-1].startswith(prefix) or _unescape(history[-1][len(prefix):]) != reason:
                 raise Refusal("supersession_conflict", "recorded supersession does not confirm the requested proof")
             return {"action": "noop", "reason": "supersession and its proof already recorded"}
         new = {**old, "status": "superseded", "date": f["date"]}
-        note = f"{f['date']} {proof}"
+        note = f"{f['date']} {proof}{reason}"
     elif old["status"] == "superseded" or old["claim"] != f["claim"]:
         if not reason:
             raise Refusal("reason_required", "changing or reinstating a claim requires a reason")
