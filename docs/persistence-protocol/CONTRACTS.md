@@ -1,7 +1,7 @@
 ---
 block: persistence-protocol
 doc: CONTRACTS
-verified_against: 0bd970e
+verified_against: 54f0890
 verified_on: 2026-11-20
 ---
 
@@ -354,6 +354,25 @@ the record and in the checkpoint child
 enforcement: convention. Nothing measures the record size, rejects an appended
 history section, or checks that a decision line carries a reason; the rule is
 prompt text only.
+
+---
+
+## Project findings
+
+`skills/worklog-persist/SKILL.md::"Project notes and Key Findings"` defines a
+project page distinct from the task record and the optional `Notes` parent [verified].
+`commands/load.md::"Key Findings"` reads applicable advice without writing;
+`commands/handoff.md::"reconcile"` and `commands/complete.md::"reconcile"` permit
+verified, evidenced findings after task confirmation [verified].
+
+The local planner accepts the complete page and one scoped candidate and plans
+an append, an exact patch, or no change; the agent performs and confirms the
+Outline calls (`skills/worklog-persist/SKILL.md::"Plan each edit locally"`) [verified].
+
+enforcement: `tests/test_key_findings.py` (offline planner fixtures),
+`tests/test_structure.sh::"does not route Key Findings"` (prompt wiring only).
+Evidence quality, freedom from PII, and a fresh session's ability to use an
+entry require a project pilot, not just an offline test [inferred].
 
 ---
 

@@ -1,7 +1,7 @@
 ---
 block: persistence-protocol
 doc: INVARIANTS
-verified_against: 0bd970e
+verified_against: 54f0890
 verified_on: 2026-11-20
 ---
 
@@ -152,6 +152,16 @@ different worlds tie for the deepest root [verified]. Defect prevented: a repo
 in a shared parent dir landing in whichever world happened to be listed first.
 `tests/test_context.sh::"equal-depth tie is ambiguous"` covers it (test suite
 only) [verified].
+
+### Findings never silently invalidate advice for another scope
+
+An update addresses one stable topic and applicability scope; superseded advice
+is distinguished from current advice and its evidence is retained
+(`skills/worklog-persist/SKILL.md::"Keep simultaneously valid versions separate"`)
+[verified]. This prevents a fix on a new branch from erasing a still-valid
+warning for a maintained version [inferred]. A retry cannot confirm a supersession
+from its status alone: the stored proof and reason must also match
+(`tests/test_key_findings.py::test_supersession_retry_requires_the_recorded_proof()`) [verified].
 
 ### 16. A missing Outline target is created, never a silent skip
 

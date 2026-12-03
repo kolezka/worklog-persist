@@ -1,9 +1,9 @@
 ---
 block: persistence-protocol
 doc: README
-verified_against: 0bd970e
+verified_against: 54f0890
 verified_on: 2026-11-20
-owns: [skills/, commands/, scripts/resolve-context.sh, scripts/resolve_context.py, scripts/config-add.sh, scripts/config_add.py, scripts/redact.py, scripts/search_dates.py]
+owns: [skills/, commands/, scripts/resolve-context.sh, scripts/resolve_context.py, scripts/config-add.sh, scripts/config_add.py, scripts/redact.py, scripts/search_dates.py, scripts/key_findings.py]
 depends_on: [packaging]
 ---
 
@@ -28,8 +28,9 @@ Owned: `skills/worklog-persist/SKILL.md`, the eight lifecycle files in `commands
 and the read-only `commands/show.md` and `commands/search.md`,
 `scripts/resolve-context.sh`, `scripts/resolve_context.py`,
 `scripts/config-add.sh`, `scripts/config_add.py`, `scripts/redact.py` and
-`scripts/search_dates.py`. The latter normalizes read-only date-search bounds;
-retrieval remains host-tool driven. [verified]
+`scripts/search_dates.py`, which normalizes read-only date-search bounds, and
+`scripts/key_findings.py`, which plans scope-specific Markdown edits. Retrieval
+and publication remain host-tool driven. [verified]
 
 Also owned, though it lives outside the repo: the format of the plugin config
 file that the resolver reads and `config-add.sh` writes. See

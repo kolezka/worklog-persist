@@ -272,7 +272,20 @@ ignore:
   are accepted.
 - Bootstrap is the plugin's own rule: a world folder gets `INDEX` only (a world
   with its own collection has no world folder), a project
-  folder gets `INDEX`, `Specs`, `Plans`, `Tasks`. It is idempotent.
+  folder gets `INDEX`, `Specs`, `Plans`, `Tasks`. It is idempotent. `Notes` is
+  created for the first reusable analysis, not as an empty folder.
+- `Key Findings` is a short project page, linked once from `INDEX`. At `/handoff`
+  and `/complete` the agent can publish a verified conclusion without asking.
+  Most tasks add nothing. Each conclusion has a stable topic, an applicability
+  scope, a date, the revision or version checked, and evidence. A fix for v2
+  does not retire advice for v1. `/load` reads relevant current entries and
+  flags stale or contradictory advice in chat without writing.
+- To pilot this, use one project for five completed tasks. Include a finding
+  that changes for one supported version but remains true for another. In a
+  fresh session, use `/load` without prior chat: it should give the right advice
+  for the requested version, link the evidence, and distinguish the superseded
+  advice. Check for duplicate entries and sensitive content, and record one
+  later decision the page actually helped. An empty page is not a success metric.
 - When the MCP server is down, `/load` says persistence is unavailable. There is
   no local fallback.
 

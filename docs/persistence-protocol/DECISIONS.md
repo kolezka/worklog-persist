@@ -1,7 +1,7 @@
 ---
 block: persistence-protocol
 doc: DECISIONS
-verified_against: 0bd970e
+verified_against: 54f0890
 verified_on: 2026-11-20
 ---
 

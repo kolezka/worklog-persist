@@ -1,7 +1,7 @@
 ---
 block: verification
 doc: CONTRACTS
-verified_against: 0bd970e
+verified_against: 54f0890
 verified_on: 2026-11-20
 ---
 
@@ -24,6 +24,15 @@ any `tests/*.sh` file: `Makefile::"Not collected by pytest"` is the comment
 explaining why a shell suite needs a separate target. [verified]
 
 enforcement: `Makefile::test` (target definition)
+
+### Project findings tests do not publish
+
+`tests/test_key_findings.py` exercises the local planner through its stdin/stdout
+interface. It tests Markdown edits, not a live Outline round trip or an agent's
+judgment about which conclusions matter [verified]. The pilot in the repository
+`README.md` tests that second question in a fresh session [inferred].
+
+enforcement: `tests/test_key_findings.py` (offline subprocess tests).
 
 ### `make test-sh` runs every shell suite
 
