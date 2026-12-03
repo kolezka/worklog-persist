@@ -124,6 +124,105 @@ def test_deferred_restart_recovers_without_a_save_prompt(env):
     assert VERIFIED in status['text']
 
 
+HOME_PATH = 'Script: ~/upgrade-1113/upgrade.sh'
+OUTLINE_PATH = r'Script: \~/upgrade-1113/upgrade.sh'
+
+
+def test_fetched_preserves_identity_and_escaped_markdown(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / 'scripts'))
+    from checkpoint import fetched
+
+    meta = {'id': 'child', 'title': TITLE, 'url': LINK, 'parentDocumentId': RECORD}
+    metadata = json.dumps({'document': meta})
+    blocks = [{'type': 'text', 'text': metadata}, {'type': 'text', 'text': OUTLINE_PATH}]
+    for response in (blocks, {'content': blocks, 'isError': False}, metadata + '\n' + OUTLINE_PATH):
+        data = {'tool_input': {'resource': 'document', 'id': 'child'}, 'tool_response': response}
+        assert fetched(data) == {**meta, 'text': OUTLINE_PATH}
+
+
+@pytest.mark.parametrize('readback', [HOME_PATH, OUTLINE_PATH], ids=['literal-control', 'outline-escape'])
+def test_home_path_readback_through_hook(env, readback):
+    cli(env, 'watch', RECORD)
+    cli(env, 'stage', data={'title': TITLE, 'body': HOME_PATH, 'sections': {}})
+    fetch(env, 'history', {'id': 'history', 'parentDocumentId': RECORD, 'title': TITLE,
+                           'url': LINK, 'text': readback})
+    assert cli(env, 'pending')[0]['child'] == 'history'
+
+
+@pytest.mark.parametrize(('sent', 'observed'), [
+    (HOME_PATH, OUTLINE_PATH.replace('1113', '1114')),
+    ('Script: ~/dir/file', r'Script: \\~/dir/file'),
+    ('Script: dir/~/file', r'Script: dir/\~/file'),
+    ('[script](~/file)', r'[script](\~/file)'),
+    ('[script]: ~/file', r'[script]: \~/file'),
+    ('`run ~/file`', r'`run \~/file`'),
+    ('``run `\nScript: ~/file\n` now``', '``run `\nScript: \\~/file\n` now``'),
+    ('````sh\n```\n\nScript: ~/file\n````', '````sh\n```\n\nScript: \\~/file\n````'),
+    ('    Script: ~/file', r'    Script: \~/file'),
+])
+def test_different_child_body_stays_pending_with_private_reason(env, sent, observed):
+    cli(env, 'watch', RECORD)
+    cli(env, 'stage', data={'title': TITLE, 'body': sent, 'sections': {}})
+    message = cue(fetch(env, 'history', {'id': 'history', 'parentDocumentId': RECORD, 'title': TITLE,
+                                         'url': LINK, 'text': observed}))
+    assert cli(env, 'pending')[0]['child'] is None
+    assert 'body differs' in message.lower()
+    assert 'file' not in message and 'upgrade' not in message
+
+
+def test_child_fetch_requires_identity_and_success(env):
+    cli(env, 'watch', RECORD)
+    cli(env, 'stage', data={'title': TITLE, 'body': HOME_PATH, 'sections': {}})
+    doc = {'id': 'history', 'url': LINK, 'parentDocumentId': RECORD, 'title': TITLE, 'text': HOME_PATH}
+    create = {'title': TITLE, 'parentDocumentId': RECORD, 'text': HOME_PATH}
+    fire(env, 'PostToolUse', 'mcp__outline__create_document', create, {'success': True, 'document': doc})
+    assert cli(env, 'pending')[0]['child'] is None
+    for requested, returned in [('wrong-id', doc), ('history', {**doc, 'parentDocumentId': 'other'}),
+                                ('history', {**doc, 'title': 'other'})]:
+        fetch(env, requested, returned)
+        assert cli(env, 'pending')[0]['child'] is None
+    blocks = [{'type': 'text', 'text': json.dumps({'document': doc})}]
+    for response in [{'isError': True, 'content': blocks}, {'content': [{'type': 'text', 'text': 'not metadata'}]}]:
+        fire(env, 'PostToolUse', 'mcp__outline__fetch', {'resource': 'document', 'id': 'history'}, response)
+        assert cli(env, 'pending')[0]['child'] is None
+    fetch(env, 'history', doc)
+    assert cli(env, 'pending')[0]['child'] == 'history'
+
+
+def test_resume_existing_child_then_drain_four_in_order(env):
+    cli(env, 'watch', RECORD)
+    intents = [{'title': f'2026-11-30 step {i}', 'body': HOME_PATH if i == 0 else f'Step {i}',
+                'sections': {'Status': f'Step {i}'}} for i in range(4)]
+    for intent in intents:
+        cli(env, 'stage', data=intent)
+    existing = {'id': 'child-0', 'url': LINK + '-0', 'title': intents[0]['title'],
+                'parentDocumentId': RECORD, 'text': OUTLINE_PATH}
+    session = 'resumed'
+    cli(env, 'watch', RECORD, session=session)
+    record = {'id': RECORD, 'title': 'task', 'url': 'https://example.test/doc/task', 'parentDocumentId': 'tasks'}
+    links = []
+    for i, intent in enumerate(intents):
+        remaining = cli(env, 'pending', session=session)
+        assert [e['title'] for e in remaining] == [it['title'] for it in intents[i:]]
+        assert all(e['child'] is None for e in remaining)
+        create = {'title': intent['title'], 'parentDocumentId': RECORD, 'text': intent['body']}
+        if i == 0:
+            child = existing  # Reconcile the existing ID without replaying the create.
+        else:
+            assert not fire(env, 'PreToolUse', 'mcp__outline__create_document', create, session=session)
+            child = {**create, 'id': f'child-{i}', 'url': f'{LINK}-{i}'}
+            fire(env, 'PostToolUse', 'mcp__outline__create_document', create, {'success': True}, session=session)
+        fetch(env, child['id'], child, session=session)
+        head = cli(env, 'pending', session=session)[0]
+        assert (head['child'], head['url']) == (child['id'], child['url'])
+        decision, = fire(env, 'PreToolUse', 'mcp__outline__create_document', create, session=session)
+        assert decision['permissionDecision'] == 'deny'
+        links.append(f"- [{child['title']}]({child['url']})")
+        record['text'] = f'## Status\n\nStep {i}\n\n## Checkpoints\n\n' + '\n'.join(links)
+        fetch(env, RECORD, record, session=session)
+    assert cli(env, 'pending', session=session) == []
+
+
 def test_declined_write_is_held_across_sessions_until_reauthorized(env):
     cli(env, 'watch', RECORD)
     intent = {'title': TITLE, 'body': VERIFIED, 'sections': {'Status': 'active'}}

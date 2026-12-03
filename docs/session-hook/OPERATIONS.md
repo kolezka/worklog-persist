@@ -100,6 +100,20 @@ directory for its whole run so it never touches a real machine's state
 
 ## Stuck states
 
+**An existing history document still shows `child: null` after an upgrade.**
+Resume with the updated hooks in the original repo, resolver scope and state
+home; do not stage the intent again. Bind the session to the same task record
+with `watch SESSION RECORD_ID` if needed, then inspect `pending SESSION`
+(`scripts/checkpoint.py::main()`) [verified]. Use one writer. For the oldest
+entry, fetch the existing direct child by exact ID. If its ID is unknown,
+inspect the complete direct-child listing first; on ambiguity or a body
+conflict stop rather than creating or overwriting a child. Once `pending` shows
+the child ID and URL, reconcile the record and any staged Tasks row before
+moving to the next entry, as in the
+[checkpoint protocol](../../skills/worklog-persist/SKILL.md#proactive-checkpoint-protocol)
+[verified]. Do not clear the queue or release a permission hold without renewed
+permission [verified].
+
 **Status stays `off` no matter how many times `on` is run.**
 Check `echo $WORKLOG_HOOK_OFF` first. `scripts/persistence-state.sh::"WORKLOG_HOOK_OFF"`
 is checked before the marker file and the `on` command cannot clear an
