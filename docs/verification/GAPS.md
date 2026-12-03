@@ -1,7 +1,7 @@
 ---
 block: verification
 doc: GAPS
-verified_against: 54f0890
+verified_against: d601fa6
 verified_on: 2026-11-20
 ---
 
