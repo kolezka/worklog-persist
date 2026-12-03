@@ -1,7 +1,7 @@
 ---
 block: session-hook
 doc: GAPS
-verified_against: 0bd970e
+verified_against: c9461e3
 verified_on: 2026-11-20
 ---
 

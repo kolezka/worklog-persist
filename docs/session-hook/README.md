@@ -1,7 +1,7 @@
 ---
 block: session-hook
 doc: README
-verified_against: 0bd970e
+verified_against: c9461e3
 verified_on: 2026-11-20
 owns: [hooks/, types/, scripts/session-start.sh, scripts/persistence-state.sh, scripts/stop-guard.sh, scripts/stop_guard.py, scripts/checkpoint.sh, scripts/checkpoint.py, scripts/checkpoint_store.py]
 depends_on: [packaging, persistence-protocol]
