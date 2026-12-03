@@ -109,6 +109,25 @@ def test_supersession_preserves_original_evidence():
     refuse(new, finding(date="2026-12-06"), "reason_required")
 
 
+def test_supersession_retry_requires_the_recorded_proof():
+    body = apply("", plan("", finding()))
+    candidate = finding(status="superseded", date="2026-12-03", verified_against="v2",
+                        evidence=URL, reason="Verified on reader_v2.")
+    stored = apply(body, plan(body, candidate))
+    assert plan(stored.replace("reader_v2", "reader\\_v2"), candidate)["action"] == "noop"
+    without_history = stored.split("\n- History:")[0]
+    for incomplete in (without_history, stored.replace(URL, URL + "/other"),
+                       stored.replace("Verified on reader_v2.", "A different reason.")):
+        refuse(incomplete, candidate, "supersession_conflict")
+    refuse(without_history, {**candidate, "evidence": finding()["evidence"]}, "supersession_conflict")
+
+
+def test_indented_code_does_not_hide_a_managed_heading():
+    entry = apply("", plan("", finding()))
+    body = "    ```\n\n" + entry + "\n    ```\n"
+    assert plan(body, finding())["action"] == "noop"
+
+
 def test_refuses_creating_superseded_key():
     refuse("", finding(status="superseded", reason="gone"), "superseded_without_entry")
 

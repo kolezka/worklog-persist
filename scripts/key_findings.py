@@ -31,7 +31,7 @@ HTTPS = re.compile(r"https://[a-z0-9.-]+(?::\d+)?(?:/[A-Za-z0-9._~+,;=:@%/#-]*)?
 # Characters Outline may reinterpret as markup; plain prose does not need them.
 MARKUP = set("`*[]<>|\\")
 FIELDS = {"topic", "scope", "status", "date", "claim", "verified_against", "evidence", "reason"}
-FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 ITEM = re.compile(r"[-*+] (.*)")
 CODE = re.compile(r"`([^`]+)`")
 LINK = re.compile(r"\[([^\]]+)\]\(([^()\s]+)\)")
@@ -179,21 +179,25 @@ def plan(body, finding) -> dict:
     find_text, old, history = found
     # A newer verified_against alone is churn: the claim and its evidence still apply.
     keys = ("status", "claim", "evidence")
-    if all(old[k] == f[k] for k in keys) or (old["status"] == f["status"] == "superseded" and old["claim"] == f["claim"]):
+    reason = f.get("reason")
+    if f["status"] == "current" and all(old[k] == f[k] for k in keys):
         return {"action": "noop", "reason": "entry already records this finding"}
     if f["date"] < old["date"]:
         raise Refusal("stale_date", "finding is older than the recorded entry")
-    reason = f.get("reason")
     previous = (f"previous {old['status']} claim \"{old['claim']}\", verified against "
                 f"`{old['verified_against']}`, evidence `{old['evidence']}`")
     if f["status"] == "superseded":
-        if old["status"] == "superseded" or old["claim"] != f["claim"]:
-            raise Refusal("claim_mismatch", "supersession must name the recorded current claim")
+        if old["claim"] != f["claim"]:
+            raise Refusal("claim_mismatch", "supersession must name the recorded claim")
         if not reason:
             raise Refusal("reason_required", "supersession requires a reason")
+        proof = f"superseded, evidence `{f['evidence']}` verified against `{f['verified_against']}`; reason: {reason}"
+        if old["status"] == "superseded":
+            if not history or _unescape(history[-1]) != f"{old['date']} {proof}":
+                raise Refusal("supersession_conflict", "recorded supersession does not confirm the requested proof")
+            return {"action": "noop", "reason": "supersession and its proof already recorded"}
         new = {**old, "status": "superseded", "date": f["date"]}
-        note = (f"{f['date']} superseded, evidence `{f['evidence']}` verified against "
-                f"`{f['verified_against']}`; reason: {reason}")
+        note = f"{f['date']} {proof}"
     elif old["status"] == "superseded" or old["claim"] != f["claim"]:
         if not reason:
             raise Refusal("reason_required", "changing or reinstating a claim requires a reason")

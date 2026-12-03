@@ -159,7 +159,9 @@ An update addresses one stable topic and applicability scope; superseded advice
 is distinguished from current advice and its evidence is retained
 (`skills/worklog-persist/SKILL.md::"Keep simultaneously valid versions separate"`)
 [verified]. This prevents a fix on a new branch from erasing a still-valid
-warning for a maintained version [inferred].
+warning for a maintained version [inferred]. A retry cannot confirm a supersession
+from its status alone: the stored proof and reason must also match
+(`tests/test_key_findings.py::test_supersession_retry_requires_the_recorded_proof()`) [verified].
 
 ### 16. A missing Outline target is created, never a silent skip
 
