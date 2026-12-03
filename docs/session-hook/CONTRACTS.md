@@ -1,7 +1,7 @@
 ---
 block: session-hook
 doc: CONTRACTS
-verified_against: 54f0890
+verified_against: d601fa6
 verified_on: 2026-11-20
 ---
 
@@ -186,6 +186,18 @@ the child link is checked separately (`scripts/checkpoint_store.py::stage()`) [a
 The store confirms matching observed child and record read-back, not a write receipt
 (`scripts/checkpoint_store.py::observe()`) [assumption]. When host result
 integration is unavailable, confirmation is unknown [inferred].
+
+In the working tree, `scripts/checkpoint_store.py::_normalize()` also accepts
+Outline's single backslash before `~/` at a word boundary in plain prose when
+comparing history and staged record sections [historical: offline hook and store fixtures].
+Ambiguous Markdown stays literal; this is not a general Markdown-equivalence
+check [historical: offline hook and store fixtures]. A fetch of a candidate
+child with different content leaves it pending and reports the mismatch without
+quoting either body [historical: offline hook fixture].
+
+enforcement: `tests/test_proactive_checkpoint.py::test_different_child_body_stays_pending_with_private_reason()`
+  and `tests/test_checkpoint_store.py::test_prose_escape_in_child_and_section_preserves_literal_neighbors()`
+  (offline tests).
 
 For a status change, stage the Tasks parent ID and exact final row; after record
 confirmation, the entry remains pending until a matching parent fetch, and only

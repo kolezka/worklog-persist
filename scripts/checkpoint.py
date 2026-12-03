@@ -170,7 +170,9 @@ def run_hook(data):
         doc = fetched(data)
         index_id = entry['index']['id'] if entry['index'] else None
         if doc and (doc['id'] in (record, index_id) or doc['parentDocumentId'] == record):
-            store.observe(doc)
+            reason = store.observe(doc)
+            if reason:
+                return context(event, reason)
             after = store.entries(record)
             if not after or after[0]['title'] != entry['title']:
                 return context(event, 'Staged checkpoint confirmed in history, task record and any staged Tasks index row.')

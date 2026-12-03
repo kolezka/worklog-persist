@@ -249,6 +249,34 @@ def test_record_not_confirmed_without_a_real_link_or_live_sections(doc):
     assert len(store.entries()) == 1
 
 
+def test_prose_escape_in_child_and_section_preserves_literal_neighbors():
+    store = cs.CheckpointStore('scope-a')
+    path = 'Script: ~/dir/file'
+    code = '~~~sh\n\nrun ~/file\n\n~~~'
+    link = '[record](https://example.test/~/record)'
+    body = '\n\n'.join((code, path, link))
+    store.stage(RECORD, TITLE, body, {'Status': path})
+    escaped = r'Script: \~/dir/file'
+    store.observe(child_doc(body.replace(path, escaped)))
+    assert store.entries()[0]['child'] == 'child-1'
+    store.observe(record_doc({'Status': r'Script: \~/other/file'}))
+    assert store.entries()
+    store.observe(record_doc({'Status': escaped}))
+    assert store.entries() == []
+
+
+@pytest.mark.parametrize('body', [
+    '<pre>\n\nScript: ~/dir/file\n\n</pre>',
+    '[target](\n ~/dir/file)',
+    '```bad`info\n\n```\n\nScript: ~/dir/file\n\n```',
+])
+def test_ambiguous_context_does_not_confirm_child(body):
+    store = cs.CheckpointStore('scope-a')
+    store.stage(RECORD, TITLE, body, {})
+    store.observe(child_doc(body.replace('~/dir', r'\~/dir')))
+    assert store.entries()[0]['child'] is None
+
+
 def test_relative_link_to_child_path_counts():
     store = cs.CheckpointStore("scope-a")
     store.stage(RECORD, TITLE, BODY, SECTIONS)

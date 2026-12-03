@@ -64,8 +64,39 @@ class CheckpointConflict(ValueError):
 # Markdown helpers ---------------------------------------------------------
 
 
+HOME_PREFIX = re.compile(r"(?<!\S)\\?~/")
+BLOCK_FENCE = re.compile(r"^( *)(`{3,}|~{3,})(.*)$")
+
+
+def _prose_home_paths(text: str) -> str:
+    """Fold only a home-directory prefix in unambiguous, unindented prose."""
+    if r"\~/" not in text or "<" in text or "$$" in text:
+        return text  # Raw HTML and math can carry literal text across paragraphs.
+    paragraphs = text.split("\n\n")
+    fence = ""
+    for i, paragraph in enumerate(paragraphs):
+        literal = bool(fence)
+        for line in paragraph.split("\n"):
+            match = BLOCK_FENCE.match(line)
+            if match:
+                indent, marker, tail = match.groups()
+                if indent or (not fence and marker[0] == "`" and "`" in tail):
+                    return text  # Uncertain fence boundary. Compare literally.
+                literal = True
+                if not fence:
+                    fence = marker
+                elif marker.startswith(fence) and not tail.strip():
+                    fence = ""
+        # Code spans and link destinations can continue on the next line, but
+        # not across a blank paragraph. Never rewrite a partially parsed span.
+        if not literal and not re.search(r"(?m)^[ \t]|[`\[\]]", paragraph):
+            if "~" not in HOME_PREFIX.sub("", paragraph):
+                paragraphs[i] = HOME_PREFIX.sub("~/", paragraph)
+    return "\n\n".join(paragraphs)
+
+
 def _normalize(text: str) -> str:
-    """Ignore CRLF, trailing spaces, edge blank lines and repeated blank lines only."""
+    """Compare whitespace as before and Outline's escaped home prefix in prose."""
     out: list[str] = []
     for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         line = line.rstrip()
@@ -73,7 +104,7 @@ def _normalize(text: str) -> str:
             out.append(line)
     while out and not out[-1]:
         out.pop()
-    return "\n".join(out)
+    return _prose_home_paths("\n".join(out))
 
 
 def _sections(text: str) -> dict[str, list[str]]:
@@ -418,8 +449,8 @@ class CheckpointStore:
                 self._save(dfd, state)
             return self._public(oldest)
 
-    def observe(self, doc: dict[str, Any]) -> None:
-        """Confirm what a trusted fetch result proves; persist nothing else from it.
+    def observe(self, doc: dict[str, Any]) -> str | None:
+        """Confirm what a trusted fetch proves, returning a content-free reason on conflict.
 
         The fetched text is compared as returned. It is never redacted first, so a
         document holding a raw secret does not match its redacted intent.
@@ -434,24 +465,26 @@ class CheckpointStore:
             raise ValueError("doc.parentDocumentId must be a string or null")
         with self._locked() as dfd:
             state = self._load(dfd)
-            changed = self._confirm_child(state, parent, doc)
+            changed, reason = self._confirm_child(state, parent, doc)
             changed = self._confirm_record(state, doc["id"], parent, doc["text"]) or changed
             changed = self._confirm_index(state, doc["id"], doc["text"]) or changed
             if changed:
                 self._save(dfd, state)
+            return reason
 
-    def _confirm_child(self, state: dict[str, Any], parent: str | None, doc: dict[str, Any]) -> bool:
+    def _confirm_child(self, state: dict[str, Any], parent: str | None, doc: dict[str, Any]) -> tuple[bool, str | None]:
         if parent is None or not DOC_ID_RE.match(doc["id"]) or not _safe_doc_url(doc["url"]):
-            return False
+            return False, None
         # A document already confirmed as one entry's child never confirms another.
         if any(e["child"] == doc["id"] for e in state["entries"]):
-            return False
-        observed = _normalize(doc["text"])
+            return False, None
         for e in state["entries"]:
-            if e["record"] == parent and e["title"] == doc["title"] and e["child"] is None and observed == _normalize(e["body"]):
+            if e["record"] == parent and e["title"] == doc["title"] and e["child"] is None:
+                if _normalize(doc["text"]) != _normalize(e["body"]):
+                    return False, "Checkpoint pending: fetched child body differs from staged history. Resolve the conflict; do not recreate the child."
                 e["child"], e["url"] = doc["id"], doc["url"]
-                return True
-        return False
+                return True, None
+        return False, None
 
     def _confirm_record(self, state: dict[str, Any], record: str, parent: str | None, text: str) -> bool:
         oldest = next((e for e in state["entries"] if e["record"] == record), None)
