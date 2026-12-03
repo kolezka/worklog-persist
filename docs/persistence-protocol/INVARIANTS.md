@@ -153,6 +153,14 @@ in a shared parent dir landing in whichever world happened to be listed first.
 `tests/test_context.sh::"equal-depth tie is ambiguous"` covers it (test suite
 only) [verified].
 
+### Findings never silently invalidate advice for another scope
+
+An update addresses one stable topic and applicability scope; superseded advice
+is distinguished from current advice and its evidence is retained
+(`skills/worklog-persist/SKILL.md::"Keep simultaneously valid versions separate"`)
+[verified]. This prevents a fix on a new branch from erasing a still-valid
+warning for a maintained version [inferred].
+
 ### 16. A missing Outline target is created, never a silent skip
 
 `skills/worklog-persist/SKILL.md::"Never skip a write because a target is missing"`

@@ -109,4 +109,11 @@ for c in checkpoint handoff complete; do
 done
 note "ok: records and checkpoints link with real Outline links"
 
+# Project findings are read on load, but only reconciled by the two closing verbs.
+for c in load handoff complete; do
+  grep -qF 'Key Findings' "$ROOT/commands/$c.md" || fail "commands/$c.md does not route Key Findings"
+done
+grep -qF 'Read-only. Do not write.' "$ROOT/commands/load.md" || fail "load must stay read-only"
+grep -qF 'scripts/key_findings.py' "$skill" || fail "skill does not use the findings planner"
+
 [ "$fails" = 0 ] && echo "PASS test_structure" || { echo "$fails failure(s)"; exit 1; }

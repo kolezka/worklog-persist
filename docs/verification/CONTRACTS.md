@@ -25,6 +25,15 @@ explaining why a shell suite needs a separate target. [verified]
 
 enforcement: `Makefile::test` (target definition)
 
+### Project findings tests do not publish
+
+`tests/test_key_findings.py` exercises the local planner through its stdin/stdout
+interface. It tests Markdown edits, not a live Outline round trip or an agent's
+judgment about which conclusions matter [verified]. The pilot in the repository
+`README.md` tests that second question in a fresh session [inferred].
+
+enforcement: `tests/test_key_findings.py` (offline subprocess tests).
+
 ### `make test-sh` runs every shell suite
 
 `make test-sh` loops over `tests/*.sh` and runs each with `bash`, failing the
