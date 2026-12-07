@@ -96,7 +96,7 @@ def _prose_home_paths(text: str) -> str:
 
 
 def _normalize(text: str) -> str:
-    """Compare whitespace as before and Outline's escaped home prefix in prose."""
+    """Compare whitespace, Outline's escaped home prefix and its list markers in prose."""
     out: list[str] = []
     for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         line = line.rstrip()
@@ -104,7 +104,42 @@ def _normalize(text: str) -> str:
             out.append(line)
     while out and not out[-1]:
         out.pop()
-    return _prose_home_paths("\n".join(out))
+    return _prose_lists(_prose_home_paths("\n".join(out)))
+
+
+LIST_MARKER = re.compile(r"^( {0,3})[-+*]( +)(?=\S)")
+ESCAPED_STAR = re.compile(r"(?<!\\)\\\*")
+
+
+def _prose_lists(text: str) -> str:
+    """Fold Outline's `*` list marker and its `\\*` escape, outside code and links."""
+    if "<" in text or "$$" in text:
+        return text  # Raw HTML and math can carry literal text across paragraphs.
+    paragraphs = text.split("\n\n")
+    fence = ""
+    for i, paragraph in enumerate(paragraphs):
+        lines = paragraph.split("\n")
+        literal = bool(fence)
+        for line in lines:
+            match = BLOCK_FENCE.match(line)
+            if match:
+                indent, marker, tail = match.groups()
+                if indent or (not fence and marker[0] == "`" and "`" in tail):
+                    return text  # Uncertain fence boundary. Compare literally.
+                literal = True
+                if not fence:
+                    fence = marker
+                elif marker.startswith(fence) and not tail.strip():
+                    fence = ""
+        # A 4-space or tab indent may be a code block, so the paragraph stays literal.
+        if literal or any(line.startswith(("    ", "\t")) for line in lines):
+            continue
+        lines = [LIST_MARKER.sub(r"\1*\2", line) for line in lines]
+        folded = "\n".join(lines)
+        if "`" not in folded and "](" not in folded:
+            folded = ESCAPED_STAR.sub("*", folded)
+        paragraphs[i] = folded
+    return "\n\n".join(paragraphs)
 
 
 def _sections(text: str) -> dict[str, list[str]]:

@@ -304,3 +304,16 @@ def test_pending_cue_repeats_only_after_its_state_changes(env):
     fire(env, 'SessionStart', source='compact')
     assert 'Checkpoint pending' in bash()
     assert bash() == ''
+
+
+LIST_BODY = '## Verification\n\n- bun test: 4280 pass\n- SIL_*_DIR in /tmp'
+OUTLINE_LIST_BODY = '## Verification\n\n* bun test: 4280 pass\n* SIL_\\*_DIR in /tmp'
+
+
+@pytest.mark.parametrize('readback', [LIST_BODY, OUTLINE_LIST_BODY], ids=['literal-control', 'outline-lists'])
+def test_list_marker_readback_through_hook(env, readback):
+    cli(env, 'watch', RECORD)
+    cli(env, 'stage', data={'title': TITLE, 'body': LIST_BODY, 'sections': {}})
+    fetch(env, 'history', {'id': 'history', 'parentDocumentId': RECORD, 'title': TITLE,
+                           'url': LINK, 'text': readback})
+    assert cli(env, 'pending')[0]['child'] == 'history'
