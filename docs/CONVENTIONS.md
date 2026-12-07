@@ -1,7 +1,7 @@
 ---
 block: _root
 doc: CONVENTIONS
-verified_against: d601fa6
+verified_against: 2eef513
 verified_on: 2026-11-20
 ---
 
