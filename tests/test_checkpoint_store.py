@@ -753,3 +753,34 @@ def test_tampered_index_state_fails_visibly(state_home, tamper):
     path.write_text(json.dumps(state))
     with pytest.raises(cs.CheckpointStoreError, match="malformed"):
         store.entries()
+
+
+# Outline re-serializes list markers as `*` and escapes a literal `*` in prose.
+STAGED_LIST = "## Done\n\n- built the card\n+ ran SIL_*_DIR checks\n  - nested item\n\nPlain SIL_*_DIR line."
+OUTLINE_LIST = "## Done\n\n* built the card\n* ran SIL_\\*_DIR checks\n  * nested item\n\nPlain SIL_\\*_DIR line."
+
+
+def test_outline_list_markers_and_star_escape_confirm_child_and_sections():
+    store = cs.CheckpointStore("scope-a")
+    sections = {"Verified facts": "- tests green\n- SIL_*_DIR isolated", "Next action": "None"}
+    store.stage(RECORD, TITLE, STAGED_LIST, sections)
+    store.observe(child_doc(OUTLINE_LIST))
+    assert store.entries()[0]["child"] == "child-1"
+    store.observe(record_doc({"Verified facts": "* tests green\n* SIL_\\*_DIR isolated", "Next action": "None"}))
+    assert store.entries() == []
+
+
+@pytest.mark.parametrize(("staged", "observed"), [
+    ("- built the card", "* built the card, twice"),
+    ("```\n- literal\n```", "```\n* literal\n```"),
+    ("~~~\nSIL_*_DIR\n~~~", "~~~\nSIL_\\*_DIR\n~~~"),
+    ("    - indented code", "    * indented code"),
+    ("Intro\n\n    SIL_*_DIR", "Intro\n\n    SIL_\\*_DIR"),
+    ("Run `a*b` now.", "Run `a\\*b` now."),
+    ("- a\n\n```\n- b\n```", "* a\n\n```\n* b\n```"),
+])
+def test_list_and_escape_folding_keeps_literal_and_changed_text_pending(staged, observed):
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, staged, {})
+    store.observe(child_doc(observed))
+    assert store.entries()[0]["child"] is None

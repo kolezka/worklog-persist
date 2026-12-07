@@ -1,7 +1,7 @@
 ---
 block: session-hook
 doc: CONTRACTS
-verified_against: d601fa6
+verified_against: 2eef513
 verified_on: 2026-11-20
 ---
 
@@ -197,6 +197,18 @@ quoting either body [historical: offline hook fixture].
 
 enforcement: `tests/test_proactive_checkpoint.py::test_different_child_body_stays_pending_with_private_reason()`
   and `tests/test_checkpoint_store.py::test_prose_escape_in_child_and_section_preserves_literal_neighbors()`
+  (offline tests).
+
+`scripts/checkpoint_store.py::_prose_lists()` also folds Outline's list
+re-serialization: a `-`, `+` or `*` list marker indented by at most three
+spaces compares as `*`, and in a paragraph with no backtick or link destination
+an unescaped `\*` compares as `*` [historical: offline hook and store fixtures].
+Fenced code, a paragraph with a 4-space or tab indent, raw HTML and math stay
+literal [historical: offline store fixtures].
+
+enforcement: `tests/test_checkpoint_store.py::test_outline_list_markers_and_star_escape_confirm_child_and_sections()`,
+  `tests/test_checkpoint_store.py::test_list_and_escape_folding_keeps_literal_and_changed_text_pending()`
+  and `tests/test_proactive_checkpoint.py::test_list_marker_readback_through_hook()`
   (offline tests).
 
 For a status change, stage the Tasks parent ID and exact final row; after record
