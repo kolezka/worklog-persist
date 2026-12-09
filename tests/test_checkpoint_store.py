@@ -784,3 +784,62 @@ def test_list_and_escape_folding_keeps_literal_and_changed_text_pending(staged, 
     store.stage(RECORD, TITLE, staged, {})
     store.observe(child_doc(observed))
     assert store.entries()[0]["child"] is None
+
+
+# A checkpoint body shaped like one that stayed pending, and Outline's readback of it. Prose
+# `<class>` must not disable list folding, and Outline puts a blank line between a paragraph and its list.
+STAGED_PROSE = (
+    "Work since the session start.\n\n"
+    "- Renamed two old items and read them back (#12, #13).\n"
+    "- Added the command tool record <class> [<pr>] (writes one row, prints the message).\n"
+    "- Tests: 11/11 with a negative control; 99/99 for the wrapper; a < b holds.\n"
+    "- Lab run in throwaway containers, no network, fake API: accept and reject work, refusals write nothing.\n"
+    "- Commit abc1234 pushed (remote SHA matches), PR #7 opened.\n\n"
+    "Decisions:\n"
+    "- Opened the PR without a second review, because the owner asked for it.\n"
+    "- Used a JSONL log, because it needs no new dependency.\n\n"
+    "Unverified: the real click path.\n\n"
+    "Record: [example-task](https://wiki.example/doc/example-task-AbCdEf1234)\n"
+)
+OUTLINE_PROSE = (
+    STAGED_PROSE.replace("\n- ", "\n* ").replace("Decisions:\n", "Decisions:\n\n") + "\n"
+)
+
+
+def test_outline_rendering_with_prose_placeholders_confirms_child():
+    assert OUTLINE_PROSE.count("\n* ") == 7 and "Decisions:\n\n* " in OUTLINE_PROSE
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, STAGED_PROSE, {})
+    store.observe(child_doc(OUTLINE_PROSE))
+    assert store.entries()[0]["child"] == "child-1"
+
+
+@pytest.mark.parametrize(("staged", "observed"), [
+    ("Decisions:\n- a\n- b", "Decisions:\n\n* a\n* b"),
+    ("Decisions:\n+ a", "Decisions:\n\n- a"),
+    ("Run tool <class> [<pr>] first.\n\n- a", "Run tool <class> [<pr>] first.\n\n* a"),
+    ("- run <cmd> with a < b\n- done", "* run <cmd> with a < b\n* done"),
+    ("Steps for <name>:\n- one\n  - nested", "Steps for <name>:\n\n* one\n  * nested"),
+    ("Intro.\n\nDecisions:\n- a\n\nOutro.", "Intro.\n\nDecisions:\n\n* a\n\nOutro."),
+])
+def test_outline_equivalent_lists_normalize_equal(staged, observed):
+    assert cs._normalize(staged) == cs._normalize(observed)
+
+
+@pytest.mark.parametrize(("staged", "observed"), [
+    ("Decisions:\n- a\n- b", "Decisions:\n\n* a\n* c"),  # changed word
+    ("Decisions:\n- a\n- b", "Decisions:\n\n* a"),  # removed bullet
+    ("Decisions:\n- a\n- b", "Decisions:\n\n* b\n* a"),  # reordered items
+    ("Run <class> now.\n\n- a", "Run <kind> now.\n\n* a"),  # changed placeholder
+    ("One line.\nTwo line.", "One line.\n\nTwo line."),  # paragraphs, not a list
+    ("## Done\n- a", "## Done\n\n* a"),  # heading, not a paragraph
+    ("<pre>\n\n- x\n\n</pre>", "<pre>\n\n* x\n\n</pre>"),  # raw HTML block
+    ("<div>\n- x\n</div>", "<div>\n\n* x\n</div>"),
+    ("<!--\n\n- x\n\n-->", "<!--\n\n* x\n\n-->"),  # HTML comment
+    ("<widget>\n- x", "<widget>\n\n* x"),  # a lone tag line starts an HTML block
+    ("$$\n\n- x\n\n$$", "$$\n\n* x\n\n$$"),  # math
+    ("Intro:\n```\n- a\n```", "Intro:\n\n```\n* a\n```"),  # fenced code
+    ("Intro:\n    - a", "Intro:\n\n    * a"),  # indented code
+])
+def test_outline_list_folding_keeps_changed_or_literal_text_different(staged, observed):
+    assert cs._normalize(staged) != cs._normalize(observed)
