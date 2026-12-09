@@ -204,10 +204,16 @@ re-serialization: a `-`, `+` or `*` list marker indented by at most three
 spaces compares as `*`, and in a paragraph with no backtick or link destination
 an unescaped `\*` compares as `*` [historical: offline hook and store fixtures].
 Fenced code, a paragraph with a 4-space or tab indent, raw HTML and math stay
-literal [historical: offline store fixtures].
+literal [historical: offline store fixtures]. In the working tree, raw HTML
+means a comment, declaration, known block tag or lone tag line, so prose such as
+`<class>` still folds, and the blank line Outline adds between a paragraph and
+the bullet list after it is ignored; a heading-then-list break still counts
+[assumption].
 
 enforcement: `tests/test_checkpoint_store.py::test_outline_list_markers_and_star_escape_confirm_child_and_sections()`,
-  `tests/test_checkpoint_store.py::test_list_and_escape_folding_keeps_literal_and_changed_text_pending()`
+  `tests/test_checkpoint_store.py::test_list_and_escape_folding_keeps_literal_and_changed_text_pending()`,
+  `tests/test_checkpoint_store.py::test_outline_rendering_with_prose_placeholders_confirms_child()`,
+  `tests/test_checkpoint_store.py::test_outline_list_folding_keeps_changed_or_literal_text_different()`
   and `tests/test_proactive_checkpoint.py::test_list_marker_readback_through_hook()`
   (offline tests).
 

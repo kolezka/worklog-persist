@@ -109,11 +109,29 @@ def _normalize(text: str) -> str:
 
 LIST_MARKER = re.compile(r"^( {0,3})[-+*]( +)(?=\S)")
 ESCAPED_STAR = re.compile(r"(?<!\\)\\\*")
+# CommonMark HTML blocks that can hold literal text: comments, declarations and
+# known block tags. A prose placeholder such as `<class>` is none of these.
+RAW_HTML = re.compile(
+    r"<(?:!|\?|/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|"
+    r"details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|"
+    r"header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|"
+    r"pre|script|search|section|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)"
+    r"(?=[\s/>]|$))",
+    re.IGNORECASE,
+)
+LONE_TAG = re.compile(r"^ {0,3}</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>\s*$")
+
+
+def _fold_list_lines(lines: list[str]) -> str:
+    folded = "\n".join(LIST_MARKER.sub(r"\1*\2", line) for line in lines)
+    if "`" not in folded and "](" not in folded:
+        folded = ESCAPED_STAR.sub("*", folded)
+    return folded
 
 
 def _prose_lists(text: str) -> str:
-    """Fold Outline's `*` list marker and its `\\*` escape, outside code and links."""
-    if "<" in text or "$$" in text:
+    """Fold Outline's `*` list marker, its `\\*` escape and its blank line before a list, outside code and links."""
+    if "$$" in text or RAW_HTML.search(text):
         return text  # Raw HTML and math can carry literal text across paragraphs.
     paragraphs = text.split("\n\n")
     fence = ""
@@ -131,14 +149,17 @@ def _prose_lists(text: str) -> str:
                     fence = marker
                 elif marker.startswith(fence) and not tail.strip():
                     fence = ""
-        # A 4-space or tab indent may be a code block, so the paragraph stays literal.
-        if literal or any(line.startswith(("    ", "\t")) for line in lines):
+        # A 4-space or tab indent may be a code block and a lone tag line starts an
+        # HTML block, so the paragraph stays literal.
+        if literal or any(line.startswith(("    ", "\t")) or LONE_TAG.match(line) for line in lines):
             continue
-        lines = [LIST_MARKER.sub(r"\1*\2", line) for line in lines]
-        folded = "\n".join(lines)
-        if "`" not in folded and "](" not in folded:
-            folded = ESCAPED_STAR.sub("*", folded)
-        paragraphs[i] = folded
+        # A bullet list may interrupt a paragraph; Outline adds a blank line there.
+        # Headings are not paragraphs, so a heading-then-list break stays significant.
+        start = next((j for j, line in enumerate(lines) if LIST_MARKER.match(line)), 0)
+        if any(HEADING_RE.match(line) for line in lines[:start]):
+            start = 0
+        parts = [lines[:start], lines[start:]] if start else [lines]
+        paragraphs[i] = "\n\n".join(_fold_list_lines(part) for part in parts)
     return "\n\n".join(paragraphs)
 
 
