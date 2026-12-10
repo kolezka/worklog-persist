@@ -843,3 +843,59 @@ def test_outline_equivalent_lists_normalize_equal(staged, observed):
 ])
 def test_outline_list_folding_keeps_changed_or_literal_text_different(staged, observed):
     assert cs._normalize(staged) != cs._normalize(observed)
+
+
+# Outline's readback of a handoff checkpoint that stayed pending: it escapes `~/` in prose
+# next to code spans, puts blank lines before an ordered list that interrupts a paragraph,
+# and joins an item's unindented continuation line to it with a space.
+STAGED_HANDOFF = (
+    "**Done**\n"
+    "- host ~/synergy-brain at abc1234 with `shared` not initialized.\n\n"
+    "**Remains** (each step shown first)\n"
+    "1. Run `git -C ~/synergy-brain submodule update --init shared`.\n"
+    "2. Back up ~/.openclaw/openclaw.json; run `openclaw config validate`.\n"
+    "3. Call the report; it returns ok.\n"
+    "Rollback: restore the backup, then reload.\n\n"
+    "Record: [example-task](https://wiki.example/doc/example-task-AbCdEf1234)\n"
+)
+OUTLINE_HANDOFF = (
+    "**Done**\n\n"
+    "* host \\~/synergy-brain at abc1234 with `shared` not initialized.\n\n"
+    "**Remains** (each step shown first)\n\n\n"
+    "1. Run `git -C ~/synergy-brain submodule update --init shared`.\n"
+    "2. Back up \\~/.openclaw/openclaw.json; run `openclaw config validate`.\n"
+    "3. Call the report; it returns ok. Rollback: restore the backup, then reload.\n\n"
+    "Record: [example-task](https://wiki.example/doc/example-task-AbCdEf1234)\n"
+)
+
+
+def test_outline_handoff_rendering_confirms_child():
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, STAGED_HANDOFF, {})
+    store.observe(child_doc(OUTLINE_HANDOFF))
+    assert store.entries()[0]["child"] == "child-1"
+
+
+@pytest.mark.parametrize(("staged", "observed"), [
+    ("Path ~/a and `code`.", "Path \\~/a and `code`."),
+    ("Run `cd ~/a` in ~/b.", "Run `cd ~/a` in \\~/b."),
+    ("Steps:\n1. one\n2. two", "Steps:\n\n\n1. one\n2. two"),
+    ("- a\nmore of a\n- b", "* a more of a\n* b"),
+    ("1. a\nmore of a", "1. a more of a"),
+])
+def test_outline_prose_rendering_normalizes_equal(staged, observed):
+    assert cs._normalize(staged) == cs._normalize(observed)
+
+
+@pytest.mark.parametrize(("staged", "observed"), [
+    ("Run `cd ~/a` now.", "Run `cd \\~/a` now."),  # an escape inside a code span is a real change
+    ("Path ~/a and `code`.", "Path \\~/b and `code`."),  # changed path
+    ("Path ~/a and ` open span.", "Path \\~/a and ` open span."),  # unbalanced backtick
+    ("Intro\n2. x", "Intro\n\n2. x"),  # only a list starting at 1 interrupts a paragraph
+    ("- a\n# Heading", "* a # Heading"),  # a heading is not a lazy continuation
+    ("- a\n> quote", "* a > quote"),  # nor is a block quote
+    ("- a\nmore", "* a\n\nmore"),  # Outline kept it as its own paragraph
+    ("- a\nmore", "* a more, changed"),  # changed continuation text
+])
+def test_outline_prose_folding_keeps_changed_or_ambiguous_text_different(staged, observed):
+    assert cs._normalize(staged) != cs._normalize(observed)

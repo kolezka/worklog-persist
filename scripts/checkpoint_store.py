@@ -24,7 +24,7 @@ import stat
 import sys
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -87,12 +87,32 @@ def _prose_home_paths(text: str) -> str:
                     fence = marker
                 elif marker.startswith(fence) and not tail.strip():
                     fence = ""
-        # Code spans and link destinations can continue on the next line, but
-        # not across a blank paragraph. Never rewrite a partially parsed span.
-        if not literal and not re.search(r"(?m)^[ \t]|[`\[\]]", paragraph):
-            if "~" not in HOME_PREFIX.sub("", paragraph):
-                paragraphs[i] = HOME_PREFIX.sub("~/", paragraph)
+        # Link destinations can continue on the next line, but not across a blank
+        # paragraph. Never rewrite a partially parsed span.
+        if not literal and not re.search(r"(?m)^[ \t]|[\[\]]", paragraph):
+            folded = _outside_code_spans(paragraph, lambda s: HOME_PREFIX.sub("~/", s))
+            prose = INLINE_CODE_RE.sub("", paragraph)
+            if folded is not None and "~" not in HOME_PREFIX.sub("", prose):
+                paragraphs[i] = folded
     return "\n\n".join(paragraphs)
+
+
+def _outside_code_spans(paragraph: str, fold: Callable[[str], str]) -> str | None:
+    """Apply `fold` to the text between same-line code spans; None when a span may cross lines.
+
+    Outline escapes `~/` in prose but not inside a code span, so both sides must keep the span literal.
+    """
+    out: list[str] = []
+    for line in paragraph.split("\n"):
+        pieces, last = [], 0
+        for m in INLINE_CODE_RE.finditer(line):
+            pieces += [fold(line[last : m.start()]), m.group(0)]
+            last = m.end()
+        tail = line[last:]
+        if "`" in tail:
+            return None
+        out.append("".join(pieces) + fold(tail))
+    return "\n".join(out)
 
 
 def _normalize(text: str) -> str:
@@ -108,6 +128,11 @@ def _normalize(text: str) -> str:
 
 
 LIST_MARKER = re.compile(r"^( {0,3})[-+*]( +)(?=\S)")
+# Only an ordered list that starts at 1 may interrupt a paragraph (CommonMark).
+ORDERED_START = re.compile(r"^ {0,3}1[.)] +\S")
+LIST_ITEM = re.compile(r"^ {0,3}(?:[-+*]|\d{1,9}[.)]) +\S")
+# Lines that would start another block rather than continue an item lazily.
+NOT_LAZY = re.compile(r"^(?:#|>|\||[-*_]{3,}\s*$|=+\s*$)")
 ESCAPED_STAR = re.compile(r"(?<!\\)\\\*")
 # CommonMark HTML blocks that can hold literal text: comments, declarations and
 # known block tags. A prose placeholder such as `<class>` is none of these.
@@ -127,6 +152,19 @@ def _fold_list_lines(lines: list[str]) -> str:
     if "`" not in folded and "](" not in folded:
         folded = ESCAPED_STAR.sub("*", folded)
     return folded
+
+
+def _join_lazy_lines(lines: list[str]) -> list[str]:
+    """Join a list item's unindented continuation line to it with a space, as Outline renders it."""
+    if not lines or not LIST_ITEM.match(lines[0]):
+        return lines
+    out: list[str] = []
+    for line in lines:
+        if out and line and not line[0].isspace() and not LIST_ITEM.match(line) and not NOT_LAZY.match(line):
+            out[-1] = f"{out[-1]} {line}"
+        else:
+            out.append(line)
+    return out
 
 
 def _prose_lists(text: str) -> str:
@@ -155,10 +193,10 @@ def _prose_lists(text: str) -> str:
             continue
         # A bullet list may interrupt a paragraph; Outline adds a blank line there.
         # Headings are not paragraphs, so a heading-then-list break stays significant.
-        start = next((j for j, line in enumerate(lines) if LIST_MARKER.match(line)), 0)
+        start = next((j for j, line in enumerate(lines) if LIST_MARKER.match(line) or (j and ORDERED_START.match(line))), 0)
         if any(HEADING_RE.match(line) for line in lines[:start]):
             start = 0
-        parts = [lines[:start], lines[start:]] if start else [lines]
+        parts = [lines[:start], _join_lazy_lines(lines[start:])] if start else [_join_lazy_lines(lines)]
         paragraphs[i] = "\n\n".join(_fold_list_lines(part) for part in parts)
     return "\n\n".join(paragraphs)
 

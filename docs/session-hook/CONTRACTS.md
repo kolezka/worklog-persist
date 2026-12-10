@@ -217,6 +217,19 @@ enforcement: `tests/test_checkpoint_store.py::test_outline_list_markers_and_star
   and `tests/test_proactive_checkpoint.py::test_list_marker_readback_through_hook()`
   (offline tests).
 
+In the working tree, the `\~/` fold also applies in a paragraph with code spans,
+outside each same-line span; a backtick left unpaired on a line keeps the
+paragraph literal, and an escape inside a span stays a difference [assumption].
+An ordered list that starts at `1.` and interrupts a paragraph gets the same
+blank-line fold as a bullet list. Inside a list, an unindented line that is not
+an item, heading, quote, table row or rule joins the item before it with a
+space, as Outline renders a lazy continuation [assumption].
+
+enforcement: `tests/test_checkpoint_store.py::test_outline_handoff_rendering_confirms_child()`,
+  `tests/test_checkpoint_store.py::test_outline_prose_rendering_normalizes_equal()`
+  and `tests/test_checkpoint_store.py::test_outline_prose_folding_keeps_changed_or_ambiguous_text_different()`
+  (offline tests).
+
 For a status change, stage the Tasks parent ID and exact final row; after record
 confirmation, the entry remains pending until a matching parent fetch, and only
 the index step is retried (`scripts/checkpoint_store.py::observe()`) [assumption].
