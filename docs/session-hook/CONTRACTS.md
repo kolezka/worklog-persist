@@ -230,6 +230,19 @@ enforcement: `tests/test_checkpoint_store.py::test_outline_handoff_rendering_con
   and `tests/test_checkpoint_store.py::test_outline_prose_folding_keeps_changed_or_ambiguous_text_different()`
   (offline tests).
 
+In the working tree, the `\*` fold no longer skips a paragraph that has a
+backtick or link destination: `scripts/checkpoint_store.py::_unescape_prose_stars()`
+folds it in the prose between code spans (backtick runs of equal length), link
+destinations and autolinks, which stay byte for byte. A line with an unmatched
+or escaped backtick, an unclosed destination, a destination with a space or a
+link reference definition keeps the whole paragraph literal [assumption].
+
+enforcement: `tests/test_checkpoint_store.py::test_escaped_star_next_to_code_span_normalizes_equal()`,
+  `tests/test_checkpoint_store.py::test_escaped_star_next_to_code_span_confirms_child()`,
+  `tests/test_checkpoint_store.py::test_escaped_star_outside_code_and_links_normalizes_equal()`
+  and `tests/test_checkpoint_store.py::test_escaped_star_in_code_links_or_ambiguous_lines_stays_different()`
+  (offline tests).
+
 For a status change, stage the Tasks parent ID and exact final row; after record
 confirmation, the entry remains pending until a matching parent fetch, and only
 the index step is retried (`scripts/checkpoint_store.py::observe()`) [assumption].

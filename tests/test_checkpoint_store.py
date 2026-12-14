@@ -899,3 +899,47 @@ def test_outline_prose_rendering_normalizes_equal(staged, observed):
 ])
 def test_outline_prose_folding_keeps_changed_or_ambiguous_text_different(staged, observed):
     assert cs._normalize(staged) != cs._normalize(observed)
+
+
+# Outline escapes a literal `*` in prose as `\*` even when the same list has a code span.
+STAGED_STARS = "* `a.py --check` exit 1\n* anchors: attempt-*.mjs, remote-*.mjs, route:*."
+OUTLINE_STARS = "* `a.py --check` exit 1\n* anchors: attempt-*.mjs, remote-\\*.mjs, route:\\*."
+
+
+def test_escaped_star_next_to_code_span_normalizes_equal():
+    assert cs._normalize(STAGED_STARS) == cs._normalize(OUTLINE_STARS)
+
+
+def test_escaped_star_next_to_code_span_confirms_child():
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, STAGED_STARS, {})
+    store.observe(child_doc(OUTLINE_STARS))
+    assert store.entries()[0]["child"] == "child-1"
+
+
+@pytest.mark.parametrize(("staged", "observed"), [
+    ("Run `a.py` on x-*.mjs and [doc](http://h/d).", "Run `a.py` on x-\\*.mjs and [doc](http://h/d)."),
+    ("- `a` and *\n- [x](http://h/(a)b) and *", "* `a` and \\*\n* [x](http://h/(a)b) and \\*"),
+    ("Use ``a`b`` on *.py.", "Use ``a`b`` on \\*.py."),
+    ("[a*b](http://h/c) then *", "[a\\*b](http://h/c) then \\*"),
+])
+def test_escaped_star_outside_code_and_links_normalizes_equal(staged, observed):
+    assert cs._normalize(staged) == cs._normalize(observed)
+
+
+@pytest.mark.parametrize(("staged", "observed"), [
+    ("`a\\*b`", "`a*b`"),  # escape inside a code span
+    ("[x](http://h/a\\*b)", "[x](http://h/a*b)"),  # escape inside a link destination
+    ("<http://h/a\\*b>", "<http://h/a*b>"),  # escape inside an autolink
+    ("* `a.py` exit 1\n* remote-*.mjs", "* `a.py` exit 2\n* remote-\\*.mjs"),  # real word change
+    ("* `a.py` and remote-*.mjs", "* `a.py` and remote-\\*.cjs"),  # real change after the span
+    ("x ` y *", "x ` y \\*"),  # unbalanced backtick run
+    ("``a` *", "``a` \\*"),  # runs of unequal length never close
+    ("`a\nb\\*c`", "`a\nb*c`"),  # code span across lines
+    ("\\` y *", "\\` y \\*"),  # escaped backtick
+    ("[x](http://h/a *b) *", "[x](http://h/a *b) \\*"),  # destination with a title or space
+    ("[x](http://h/a *", "[x](http://h/a \\*"),  # unclosed destination
+    ("[x]: http://h/a\\*b", "[x]: http://h/a*b"),  # link reference definition
+])
+def test_escaped_star_in_code_links_or_ambiguous_lines_stays_different(staged, observed):
+    assert cs._normalize(staged) != cs._normalize(observed)
