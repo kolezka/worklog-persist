@@ -147,11 +147,76 @@ RAW_HTML = re.compile(
 LONE_TAG = re.compile(r"^ {0,3}</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>\s*$")
 
 
+AUTOLINK = re.compile(r"<[A-Za-z][A-Za-z0-9.+-]{1,31}:[^\s<>]*>")
+LINK_REF_DEF = re.compile(r"^ {0,3}\[[^\]]+\]:")
+
+
+def _closing_backticks(line: str, start: int, size: int) -> int:
+    """Index of the next backtick run of exactly `size` at or after `start`, or -1 (CommonMark)."""
+    for m in re.finditer(r"`+", line[start:]):
+        if len(m.group(0)) == size:
+            return start + m.start()
+    return -1
+
+
+def _closing_paren(line: str, start: int) -> int:
+    """Index of the `)` that closes a link destination starting at `start`, or -1."""
+    if line.startswith("<", start):
+        start = line.find(">", start)
+        if start < 0:
+            return -1
+    depth, i = 1, start
+    while i < len(line):
+        if line[i] == "\\":
+            i += 1
+        elif line[i] == "(":
+            depth += 1
+        elif line[i] == ")":
+            depth -= 1
+            if not depth:
+                return i
+        i += 1
+    return -1
+
+
+def _unescape_prose_stars(text: str) -> str:
+    """Fold Outline's `\\*` in prose; code spans, link destinations and autolinks stay byte for byte.
+
+    A code span can continue on the next line, so an unmatched or escaped backtick, an
+    unclosed or titled destination or a link definition leaves the whole text literal.
+    """
+    out: list[str] = []
+    for line in text.split("\n"):
+        if "\\`" in line or LINK_REF_DEF.match(line):
+            return text
+        pieces: list[str] = []
+        prose = i = 0
+        while i < len(line):
+            if line[i] == "`":
+                size = len(line) - i - len(line[i:].lstrip("`"))
+                close = _closing_backticks(line, i + size, size)
+                if close < 0:
+                    return text
+                start, end = i, close + size
+            elif line.startswith("](", i):
+                start = i + 2
+                end = _closing_paren(line, start)
+                if end < 0 or any(c.isspace() for c in line[start:end]):
+                    return text
+            elif (m := AUTOLINK.match(line, i)) is not None:
+                start, end = i, m.end()
+            else:
+                i += 1
+                continue
+            pieces += [ESCAPED_STAR.sub("*", line[prose:start]), line[start:end]]
+            prose = i = end
+        out.append("".join(pieces) + ESCAPED_STAR.sub("*", line[prose:]))
+    return "\n".join(out)
+
+
 def _fold_list_lines(lines: list[str]) -> str:
     folded = "\n".join(LIST_MARKER.sub(r"\1*\2", line) for line in lines)
-    if "`" not in folded and "](" not in folded:
-        folded = ESCAPED_STAR.sub("*", folded)
-    return folded
+    return _unescape_prose_stars(folded)
 
 
 def _join_lazy_lines(lines: list[str]) -> list[str]:
