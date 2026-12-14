@@ -241,3 +241,15 @@ def test_nested_fence_hides_heading_and_unclosed_fence_fails_closed():
     nested = "````md\n```\n## stop-guard / macos-host\n```\n````\n"
     assert plan(nested, finding())["action"] == "append"
     refuse("```\n## stop-guard / macos-host\n", finding(), "unbalanced_fence")
+
+
+def test_outline_autolink_evidence_is_recognised():
+    # Outline saves a link whose text equals its URL as an autolink, so a re-read never sees [url](url).
+    body = STORED.replace(f"[{URL}]({URL})", f"<{URL}>")
+    same = finding(claim="Uses session_id key.", evidence=URL)
+    assert plan(body, same)["action"] == "noop"
+    out = plan(body, {**same, "date": "2026-12-02", "claim": "Uses run key.", "reason": "Renamed."})
+    assert out["findText"].endswith(f"* Evidence: <{URL}>")
+    assert f"`{URL}`" in out["text"]
+    for bad in (f"<{URL}?page=2>", "<https://Example.com/x>", "<http://example.com/x>"):
+        refuse(body.replace(f"<{URL}>", bad), same, "malformed_entry")
