@@ -7,7 +7,8 @@ Refusal: exit 2 with {"action": "refuse", "error", "message"}; messages name fie
 
 A managed entry is a plain `## <topic> / <scope>` heading, then a fixed list:
 Status, Date, Claim, Verified against, Evidence, then zero or more History lines.
-Reading accepts Outline's stored form (`* ` or `- ` markers, blank lines between rows);
+Reading accepts Outline's stored form (`* ` or `- ` markers, blank lines between rows,
+`<url>` autolink evidence);
 writing emits `- ` rows. findText spans the heading through the last managed row, exactly.
 """
 from __future__ import annotations
@@ -35,6 +36,7 @@ FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 ITEM = re.compile(r"[-*+] (.*)")
 CODE = re.compile(r"`([^`]+)`")
 LINK = re.compile(r"\[([^\]]+)\]\(([^()\s]+)\)")
+AUTOLINK = re.compile(r"<([^<>\s]+)>")
 ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 
 
@@ -151,8 +153,12 @@ def find_entry(body: str, topic: str, scope: str):
         raise Refusal("malformed_entry", "entry has an unexpected list line")
     status, date, claim, va, ev = values
     va_m, code_m, link_m = CODE.fullmatch(va), CODE.fullmatch(ev), LINK.fullmatch(ev)
+    auto_m = AUTOLINK.fullmatch(ev)
     if link_m and _unescape(link_m.group(1)) == link_m.group(2):
         evidence = link_m.group(2)
+    elif auto_m and HTTPS.fullmatch(auto_m.group(1)):
+        # Outline stores [url](url) as the autolink <url>.
+        evidence = auto_m.group(1)
     elif code_m:
         evidence = code_m.group(1)
     else:
