@@ -137,3 +137,16 @@ nothing about why (`scripts/stop_guard.py::write_marker()`) `[verified]`.
 - **The preview text is held in session state.** A large document stays in the
   state value until the preview closes or the next refresh drops it `[verified]`.
 - **The phrase is English and exact.** "show worklog panel" alone opens it `[verified]`.
+
+## Daily status: what is not covered
+
+- **One machine.** The queue and refresh clock live in local state. Two machines
+  working in one world each keep their own clock and may refresh within the same
+  hour; rows still converge because `render` updates rows in place `[inferred]`
+  from `scripts/daily_status.py::render()`.
+- **`replace` rewrites the whole body.** It is used only when an anchor line is
+  not unique, and it rebuilds the body from the fetched text, so formatting that
+  Markdown cannot express is lost `[inferred]` from `scripts/daily_status.py::render()`.
+- **A denied daily write is not detected by the hook.** The agent must run
+  `hold`; the outbox denial detection covers checkpoint writes only `[assumption]`.
+- **No live end-to-end run.** The offline suite stands in for Outline `[assumption]`.

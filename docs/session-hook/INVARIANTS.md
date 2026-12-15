@@ -197,3 +197,22 @@ MCP notice reading another session's output or a private file. Recovered blocks
 still pass the existing Outline shape and project-scope checks; a file pointer
 is not evidence that the document belongs to this project
 `[verified]`.
+
+## 18. The daily status never blocks task work
+
+A failure to queue or confirm a daily item is reported in the hook's context
+and leaves the checkpoint outbox untouched
+(`scripts/checkpoint.py::daily_note()`, `scripts/checkpoint.py::daily_fetch()`)
+`[assumption]`. The hook never writes the daily document; it only cues the agent,
+and the off switch and unattended runs silence the CLI
+(`scripts/daily_status.py::"daily status is off or unattended"`) `[assumption]`.
+Defect prevented: a broken summary hiding a confirmed checkpoint.
+
+## 19. One world refreshes at most once per interval
+
+After the first confirmed write of a date, a new item waits until the interval
+has passed since the last confirmed refresh, whichever project queued it
+(`scripts/daily_status.py::DailyStore`) `[assumption]`. A delivered item is
+remembered and not queued again, and a second session cannot claim a refresh
+another session holds `[assumption]`. Defect prevented: the daily document
+churning at checkpoint rate, and duplicate rows from replays.

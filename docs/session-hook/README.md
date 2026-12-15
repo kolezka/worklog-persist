@@ -3,7 +3,7 @@ block: session-hook
 doc: README
 verified_against: 2eef513
 verified_on: 2026-11-20
-owns: [hooks/, types/, scripts/session-start.sh, scripts/persistence-state.sh, scripts/stop-guard.sh, scripts/stop_guard.py, scripts/checkpoint.sh, scripts/checkpoint.py, scripts/checkpoint_store.py]
+owns: [hooks/, types/, scripts/session-start.sh, scripts/persistence-state.sh, scripts/stop-guard.sh, scripts/stop_guard.py, scripts/checkpoint.sh, scripts/checkpoint.py, scripts/checkpoint_store.py, scripts/daily-status.sh, scripts/daily_status.py]
 depends_on: [packaging, persistence-protocol]
 ---
 
@@ -71,6 +71,8 @@ This block does not own:
 | `scripts/stop_guard.py` | Reads the transcript, decides whether to block, keeps a per-session marker `[verified]` |
 | `scripts/checkpoint.py` | Session binding, outbox verbs and hook adapter in the working tree `[assumption]` |
 | `scripts/checkpoint_store.py` | Local staged entries, holds and read-back confirmation in the working tree `[assumption]` |
+| `scripts/daily_status.py` | Per-world daily status queue, refresh cadence, rendering and read-back confirmation in the working tree `[assumption]` |
+| `scripts/daily-status.sh` | Environment-independent wrapper for the daily status verbs `[assumption]` |
 | `hooks/register.tsx` | Native panel: entry points, refresh, preview, Load, actions, the pane `[verified]` |
 | `hooks/worklog-panel.ts` | Native panel: Outline result decoders, project scope, record sections, Load framing `[verified]` |
 | `hooks/outline-result.ts` | Native MCP reads, including bounded recovery of host-saved responses from this session's tool-results directory `[verified]` |

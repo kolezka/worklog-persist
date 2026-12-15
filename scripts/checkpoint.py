@@ -7,10 +7,12 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # Also work under python -I.
+import daily_status
 from checkpoint_store import CheckpointStore, CheckpointStoreError
 from stop_guard import decode_outline_result, is_unattended
 
@@ -23,14 +25,42 @@ def state_home():
     return Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'worklog-persist'
 
 
-def eligible_store(cwd):
-    result = subprocess.run(['bash', str(HERE / 'resolve-context.sh')], cwd=cwd,
-                            capture_output=True, text=True, check=True, timeout=15)
-    identity = json.loads(result.stdout)
+def eligible_store(cwd, ident=None):
+    identity = ident or daily_status.identity(cwd)
     if identity['ignored'] or identity['config_error'] or not identity['tasks_path']:
         return None
     scope = [identity['repo_root'], identity['world'], identity['tasks_path']]
     return CheckpointStore(json.dumps(scope, ensure_ascii=False))
+
+
+def daily_note(daily, project, entry, session):
+    """Queue a delivered checkpoint for the world's daily status. Returns a cue when a refresh is due."""
+    item = daily_status.item_from_checkpoint(project, entry) if daily and entry.get('url') else None
+    if item is None or daily_status._valid_item(item):
+        return None
+    try:
+        daily.add(item)
+        return daily_status.cue(daily.due(time.time(), session))
+    except (OSError, daily_status.DailyStatusError) as exc:
+        # The checkpoint is already confirmed; a broken daily queue must not hide that.
+        return f'Daily status not queued: {exc}. Task work and its record are unaffected.'
+
+
+def daily_fetch(daily, data):
+    """Confirm daily items held by a fetched daily document. Never raises into the hook."""
+    doc = fetched(data)
+    if not daily or not doc:
+        return None
+    try:
+        done = daily.observe(doc['id'], doc['title'], doc['text'], time.time())
+    except (OSError, daily_status.DailyStatusError) as exc:
+        return f'Daily status not confirmed: {exc}.'
+    if not done:
+        return None
+    left = daily.pending(doc['title'].strip())
+    if left:
+        return f'Daily status partly confirmed ({len(done)} rows); {len(left)} rows still pending. Re-render and patch only those.'
+    return 'Daily status confirmed. No further daily write is needed until the next cue.'
 
 
 def fetched(data):
@@ -122,11 +152,14 @@ def run_hook(data):
     if not isinstance(session, str) or not SESSION.fullmatch(session) or data.get('agent_id'):
         return None
     has_outbox = (state_home() / 'checkpoints').is_dir()
-    if event != 'SessionStart' and not has_outbox:
+    has_daily = (state_home() / daily_status.STORE_DIR).is_dir()
+    if event != 'SessionStart' and not (has_outbox or has_daily):
         return None
-    store = eligible_store(data.get('cwd') or os.getcwd())
+    ident = daily_status.identity(data.get('cwd') or os.getcwd())
+    store = eligible_store(None, ident)
     if store is None:
         return None
+    daily = daily_status.store_for(ident)
     if event == 'SessionStart':
         # Startup, /clear and compaction drop earlier cues from context.
         cue_mark(store, session).unlink(missing_ok=True)
@@ -135,16 +168,27 @@ def run_hook(data):
                   'On material results use the checkpoint protocol without waiting for a save request.')
         if has_outbox and store.entries():
             notice += ' This project has pending checkpoints. On resuming the matching task, inspect pending before another write.'
+        if has_daily and daily:
+            # Catch-up: a day left pending by an earlier session is written under its own date.
+            cue = daily_status.cue(daily.due(time.time(), session))
+            if cue:
+                notice += ' ' + cue
         return context(event, notice)
+    tool = data.get('tool_name', '')
+    match = PREFIX.fullmatch(tool)
+    action = match.group(1) if match else None
+    args = data.get('tool_input') or {}
+    if event == 'PostToolUse' and action == 'fetch' and has_daily:
+        message = daily_fetch(daily, data)
+        if message:
+            return context(event, message)
+    if not has_outbox:
+        return None
     record = store.bound(session)
     if not record:
         return None
     entries = store.entries(record)
     entry = entries[0] if entries else None
-    tool = data.get('tool_name', '')
-    match = PREFIX.fullmatch(tool)
-    action = match.group(1) if match else None
-    args = data.get('tool_input') or {}
     if event == 'PreToolUse':
         if not entry or not any(checkpoint_write(action, args, e) for e in entries):
             return None
@@ -175,7 +219,9 @@ def run_hook(data):
                 return context(event, reason)
             after = store.entries(record)
             if not after or after[0]['title'] != entry['title']:
-                return context(event, 'Staged checkpoint confirmed in history, task record and any staged Tasks index row.')
+                message = 'Staged checkpoint confirmed in history, task record and any staged Tasks index row.'
+                cue = daily_note(daily, ident['project'], entry, session)
+                return context(event, f'{message} {cue}' if cue else message)
             if after[0]['record_confirmed']:
                 return context(event, 'History and record confirmed. Resume only the pending Tasks index row, then fetch its parent by ID.')
             if not entry['child'] and after[0]['child']:
@@ -235,5 +281,6 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, ValueError, LookupError, CheckpointStoreError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, LookupError, CheckpointStoreError, daily_status.DailyStatusError,
+            subprocess.SubprocessError) as exc:
         sys.exit(f'Worklog checkpoint not confirmed: {exc}')

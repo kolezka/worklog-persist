@@ -221,6 +221,10 @@ def main(argv):
         kb_path = kb_folder or f"{own}/{project}"
     else:
         kb_path = kb_folder or (f"{root}/{world}/{project}" if world != UNRESOLVED else None)
+    # The daily status belongs to the world, so a project kb_folder never moves it.
+    status_path = None
+    if kb_path and not ignored and world != UNRESOLVED:
+        status_path = f"{own}/status-reports" if own else f"{root}/{world}/status-reports"
 
     print(json.dumps({
         "repo": repo,
@@ -243,6 +247,7 @@ def main(argv):
         "kb_path": kb_path,
         "tasks_path": f"{kb_path}/Tasks" if kb_path else None,
         "record_path": f"{kb_path}/Tasks/{slug}" if kb_path and slug else None,
+        "status_path": status_path,
         "config": str(cpath) if config else None,
         "config_path": str(cpath),
         "config_error": config_error,

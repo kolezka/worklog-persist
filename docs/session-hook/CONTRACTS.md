@@ -496,3 +496,38 @@ calls `$.command.run` with the chosen arguments: the active task's slug for
 enforcement: `tests/worklog-panel.test.tsx::"actions come from the command list; a missing one is not offered"`,
   `tests/worklog-panel.test.tsx::"a task action needs a chosen task and forwards its slug"`,
   `tests/worklog-panel.test.tsx::"start takes a typed slug and rejects a bad one"`.
+
+## Daily world status contract
+
+The working tree keeps one status document per world and date, titled
+`YYYY-MM-DD`, under the resolver's `status_path` [assumption]. When a staged
+checkpoint is fully confirmed, `scripts/checkpoint.py::daily_note()` queues one
+item for it, built by `scripts/daily_status.py::item_from_checkpoint()` from the
+`Record:` back-link, the child URL and the `Status` section; a checkpoint without
+the back-link is not queued [assumption]. The item's date is the checkpoint
+title's date, not the refresh date, so a later session catches up under the
+original day [assumption].
+
+`scripts/daily_status.py::DailyStore` holds one queue and one refresh clock per
+world (`scripts/daily_status.py::"One world shares one queue"`) [assumption]. A
+refresh is due when a pending date has no confirmed document yet, and otherwise
+only after `WORKLOG_DAILY_INTERVAL_MIN` minutes, default 60, since the last
+confirmed refresh (`scripts/daily_status.py::interval_seconds()`) [assumption].
+`begin` claims a due refresh for one session for 15 minutes
+(`scripts/daily_status.py::CLAIM_SECONDS`); a held queue is never due [assumption].
+
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/daily-status.sh" VERB [SESSION]` offers
+`add`, `due`, `begin`, `render --date`, `bind --date --doc`, `confirm`, `hold` and
+`resume` (`scripts/daily_status.py::main()`) [assumption]. `render` plans redacted
+`create`, exact-text `patch`, `append` or, when an anchor line is not unique, one
+`replace`; it refuses a document with two sections of one project or two rows of
+one task (`scripts/daily_status.py::render()`) [assumption]. Only a fetch of the
+bound document whose title is the date confirms items, and only items whose task
+row under the project heading holds the checkpoint link
+(`scripts/daily_status.py::confirmed()`) [assumption].
+
+enforcement: `tests/test_daily_status.py::test_later_changes_wait_for_the_interval()`,
+  `tests/test_daily_status.py::test_catch_up_keeps_the_original_date()`,
+  `tests/test_daily_status.py::test_replay_and_concurrent_sessions_do_not_duplicate()`
+  and `tests/test_daily_status.py::test_hook_queues_a_delivered_checkpoint_and_confirms_the_daily_doc()`
+  (offline tests).
