@@ -179,3 +179,12 @@ decoder's or the server's. Do not treat it as an empty project. Run
 **An action stays "dispatched".** It waits for the session to go idle and run
 the command; the state moves on when that turn completes. Check the transcript,
 then Refresh.
+
+## Daily status
+
+`bash scripts/daily-status.sh due` prints the world's pending dates, bound
+documents, reason and `next_at` without writing `[assumption]`. A refresh stuck
+behind a crashed session clears itself once the 15-minute claim expires. A held
+queue stays held until `resume`. State lives in
+`$XDG_STATE_HOME/worklog-persist/daily/`; deleting a world's file drops its pending
+rows, so read `due` first `[assumption]`.

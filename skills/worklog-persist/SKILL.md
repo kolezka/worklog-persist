@@ -356,6 +356,37 @@ Update the record with `editMode: "patch"`, using the exact freshly read section
 as `findText`; use `replace` only to create or repair its body. Read back and
 compare every remote write, including the untouched body, before reporting success.
 
+### Daily world status
+
+Each world keeps one status document per day, titled `YYYY-MM-DD`, under the
+resolver's `status_path` (`<World>/status-reports`, or `<collection>/status-reports`
+for a world with its own collection). It has one `## <project>` section per project
+and one row per task linking the record and that day's checkpoints. Task records stay
+the source of truth; the daily document only summarises them.
+
+The hook queues every confirmed checkpoint that carries its `Record:` back-link. It
+cues a refresh when a date has no confirmed document yet, and after that at most
+once per hour per world (`WORKLOG_DAILY_INTERVAL_MIN`). A cue that comes mid-step
+waits until the step ends. Never write the daily document without a cue, and never
+on a timer. A day left pending is caught up by the next session under its own date.
+All verbs use `bash "${CLAUDE_PLUGIN_ROOT}/scripts/daily-status.sh"`.
+
+1. `begin SESSION` claims the refresh. If `due` is false, stop: another session holds
+   it or the interval has not elapsed. Work through `dates` oldest first.
+2. Find the date's document: use `docs[date]` when present, else list the direct
+   children of `status_path` and match the title exactly. On more than one match,
+   stop and ask. Fetch it by ID if it exists.
+3. Pipe `{"body": "<fetched markdown, or empty when none exists>"}` into
+   `render --date DATE`. It returns redacted operations: `create` (title and text,
+   under the `status-reports` parent; create that parent once if missing), `patch`
+   (`findText`/`text`), `append` or `replace`. Apply them in order. An empty list
+   means nothing is missing. A refusal about duplicate headings or rows needs the user.
+4. Run `bind --date DATE --doc DOC_ID`, then fetch the document by ID. The hook
+   confirms only rows it sees in that read-back; repeat `render` for any it reports left.
+
+If the user denies a daily write, run `hold SESSION` and do not retry; `resume SESSION`
+after permission is renewed. A daily failure never blocks task work or its record.
+
 ## Idempotency
 
 The record identity is `project` + `task_slug`, realised as the doc at

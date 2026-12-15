@@ -81,7 +81,7 @@ Invoked as `skills/worklog-persist/SKILL.md::"bash ${CLAUDE_PLUGIN_ROOT}/scripts
 these keys: `repo`, `repo_root`, `project`, `world`, `world_source`,
 `candidate_worlds`, `ignored`, `branch`, `worktree`, `task_slug`,
 `root_collection`, `root_collection_source` (`config` or `default`), `world_collection`, `world_collections`, `global_collection`, `archive_collection`, `kb_path`,
-`tasks_path`, `record_path`, `config`, `config_path`, `config_error` [verified].
+`tasks_path`, `record_path`, `status_path`, `config`, `config_path`, `config_error` [verified]. `status_path` is the world's daily status parent, `<World>/status-reports` or `<collection>/status-reports`, and null whenever `kb_path` is null or the repo is ignored; a project `kb_folder` never moves it (`scripts/resolve_context.py::"The daily status belongs to the world"`) [assumption].
 
 When available, `uv` runs the resolver with pinned PyYAML independent of the
 caller's environment; otherwise the wrapper uses `python3` on `PATH` [verified].
