@@ -185,7 +185,13 @@ title, history body with backlink and all changed state sections except Checkpoi
 the child link is checked separately (`scripts/checkpoint_store.py::stage()`) [assumption].
 The store confirms matching observed child and record read-back, not a write receipt
 (`scripts/checkpoint_store.py::observe()`) [assumption]. When host result
-integration is unavailable, confirmation is unknown [inferred].
+integration is unavailable, confirmation is unknown [inferred]. A child URL must be
+an absolute https `/doc/<slug>` link without credentials, query or fragment; the slug
+may hold letters, digits, `-` and `_`, because Outline keeps `_` from a title
+(`scripts/checkpoint_store.py::_safe_doc_url()`) [historical: 2026-12-20 child
+`/doc/2026-12-20-agents_wait-watchdog-kills-root-cause-gbXnJEk2Yb` stayed pending].
+enforcement: `tests/test_checkpoint_store.py::test_child_url_with_underscore_in_slug_confirms_child_and_record()`
+and `tests/test_checkpoint_store.py::test_child_with_unsafe_url_is_not_confirmed()`
 
 In the working tree, `scripts/checkpoint_store.py::_normalize()` also accepts
 Outline's single backslash before `~/` at a word boundary in plain prose when

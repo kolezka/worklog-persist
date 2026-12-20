@@ -218,6 +218,17 @@ def test_partial_success_survives_restart_then_completes():
     assert cs.CheckpointStore("scope-a").entries() == []
 
 
+def test_child_url_with_underscore_in_slug_confirms_child_and_record():
+    # A title naming `agents_wait` gives this slug; the entry stayed pending forever.
+    url = "https://wiki.example/doc/2026-12-20-agents_wait-watchdog-kills-root-cause-gbXnJEk2Yb"
+    store = cs.CheckpointStore("scope-a")
+    store.stage(RECORD, TITLE, BODY, SECTIONS)
+    store.observe(child_doc(url=url))
+    assert store.entries()[0]["child"] == "child-1" and store.entries()[0]["url"] == url
+    store.observe(record_doc(links=(url,)))
+    assert store.entries() == []
+
+
 def test_record_not_confirmed_before_child_even_if_sections_match():
     store = cs.CheckpointStore("scope-a")
     store.stage(RECORD, TITLE, BODY, SECTIONS)
