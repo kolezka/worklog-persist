@@ -40,7 +40,8 @@ LOCK_OPEN_ATTEMPTS = 20
 
 DOC_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 TITLE_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \S")
-DOC_PATH_RE = re.compile(r"^/doc/[A-Za-z0-9][A-Za-z0-9-]{0,255}$")
+# Outline keeps `_` from a title in the slug, e.g. /doc/fix-agents_wait-kills-gbXnJEk2Yb.
+DOC_PATH_RE = re.compile(r"^/doc/[A-Za-z0-9][A-Za-z0-9_-]{0,255}$")
 HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
 FENCE_RE = re.compile(r"^[ \t]{0,3}(```|~~~)")
 INLINE_CODE_RE = re.compile(r"(`+)[^`]*?\1")
