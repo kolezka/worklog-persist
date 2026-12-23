@@ -32,6 +32,8 @@ from redact import redact  # noqa: E402
 
 VERSION = 2
 CHECKPOINTS_SECTION = "Checkpoints"
+# Status and the Tasks row are a separate ordered protocol, never a snapshot merge.
+SNAPSHOT_SECTIONS = {"Objective", "Decisions", "Verified facts", "Blockers", "Next action"}
 APP_DIR = "worklog-persist"
 STORE_DIR = "checkpoints"
 STATE_SUBDIRS = (APP_DIR, STORE_DIR)
@@ -610,7 +612,7 @@ class CheckpointStore:
             return self._public(oldest)
 
     def observe(self, doc: dict[str, Any]) -> str | None:
-        """Confirm what a trusted fetch proves, returning a content-free reason on conflict.
+        """Confirm what a trusted fetch proves; return a content-free conflict or recovery notice.
 
         The fetched text is compared as returned. It is never redacted first, so a
         document holding a raw secret does not match its redacted intent.
@@ -625,12 +627,12 @@ class CheckpointStore:
             raise ValueError("doc.parentDocumentId must be a string or null")
         with self._locked() as dfd:
             state = self._load(dfd)
-            changed, reason = self._confirm_child(state, parent, doc)
-            changed = self._confirm_record(state, doc["id"], parent, doc["text"]) or changed
-            changed = self._confirm_index(state, doc["id"], doc["text"]) or changed
-            if changed:
+            child_changed, conflict = self._confirm_child(state, parent, doc)
+            record_changed, notice = self._confirm_record(state, doc["id"], parent, doc["text"])
+            index_changed = self._confirm_index(state, doc["id"], doc["text"])
+            if child_changed or record_changed or index_changed:
                 self._save(dfd, state)
-            return reason
+            return conflict or notice
 
     def _confirm_child(self, state: dict[str, Any], parent: str | None, doc: dict[str, Any]) -> tuple[bool, str | None]:
         if parent is None or not DOC_ID_RE.match(doc["id"]) or not _safe_doc_url(doc["url"]):
@@ -646,26 +648,47 @@ class CheckpointStore:
                 return True, None
         return False, None
 
-    def _confirm_record(self, state: dict[str, Any], record: str, parent: str | None, text: str) -> bool:
-        oldest = next((e for e in state["entries"] if e["record"] == record), None)
-        if not oldest or not oldest["url"] or oldest["record_confirmed"]:
-            return False
+    def _confirm_record(
+        self, state: dict[str, Any], record: str, parent: str | None, text: str
+    ) -> tuple[bool, str | None]:
+        pending = [e for e in state["entries"] if e["record"] == record]
+        if not pending or not pending[0]["url"] or pending[0]["record_confirmed"]:
+            return False, None
+        oldest = pending[0]
         found = _sections(text)
         lists = found.get(CHECKPOINTS_SECTION, [])
         if len(lists) != 1:
-            return False
+            return False, None
         targets = _link_targets(lists[0])
-        if not targets.intersection((oldest["url"], urlsplit(oldest["url"]).path)):
-            return False
-        if any(found.get(k) != [_normalize(v)] for k, v in oldest["sections"].items()):
-            return False
+        linked = oldest["url"] in targets or urlsplit(oldest["url"]).path in targets
+
+        def matches(sections: dict[str, str]) -> bool:
+            return all(found.get(k) == [_normalize(v)] for k, v in sections.items())
+
+        notice = None
+        if not matches(oldest["sections"]):
+            # History is append-only, but later checkpoints can replace individual
+            # sections. Require one coherent read-back, not a match per revision.
+            if len(pending) < 2 or any(
+                e["held"] or e["index"] is not None or not e["sections"].keys() <= SNAPSHOT_SECTIONS
+                for e in pending
+            ):
+                return False, None
+            current = {k: v for e in pending for k, v in e["sections"].items()}
+            if not matches(current):
+                return False, "Checkpoint pending: record differs from both queued states. Resolve the conflict; do not replay older sections."
+            if not linked:
+                return False, "Checkpoint pending: newer sections match. Add the oldest confirmed child link only, then fetch the record again."
+            notice = "Checkpoint history and link confirmed. Newer queued sections superseded the old patch; do not replay it."
+        if not linked:
+            return False, None
         if oldest["index"] is not None:
             if parent != oldest["index"]["id"]:
-                return False
+                return False, None
             oldest["record_confirmed"] = True
-            return True
+            return True, None
         self._deliver(state, oldest)
-        return True
+        return True, notice
 
     def _confirm_index(self, state: dict[str, Any], doc_id: str, text: str) -> bool:
         rows: list[str] | None = None

@@ -1,7 +1,7 @@
 ---
 block: persistence-protocol
 doc: CONTRACTS
-verified_against: bf94d47
+verified_against: ac465cd
 verified_on: 2026-11-20
 ---
 
@@ -344,6 +344,13 @@ then fetch child and record to confirm intended content; a write receipt is not
 confirmation (`skills/worklog-persist/SKILL.md::"Proactive checkpoint protocol"`) [assumption].
 Exhaust child pagination and read a unique match before an update; do not write on
 ambiguous, multiple or conflicting matches [assumption].
+
+The recovery protocol checks pending state again after a record fetch and
+preserves newer sections rather than writing an old patch over them
+(`skills/worklog-persist/SKILL.md::"Superseded snapshots"`) [inferred].
+
+enforcement: [session hook read-back](../session-hook/CONTRACTS.md#superseded-current-state-sections)
+for confirmation; the agent follows the link-only patch rule by convention.
 
 Each Decisions line reads `<decision>, because <reason>`, one per line, both in
 the record and in the checkpoint child

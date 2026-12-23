@@ -1,7 +1,7 @@
 ---
 block: verification
 doc: CONTRACTS
-verified_against: bf94d47
+verified_against: ac465cd
 verified_on: 2026-11-20
 ---
 
@@ -34,6 +34,19 @@ indexes with an isolated state directory, not a live Outline write
 enforcement: `tests/test_proactive_checkpoint.py::test_collection_root_record_confirms_only_matching_checkpoint()`
 and `tests/test_proactive_checkpoint.py::test_status_change_resumes_only_the_index()`
 under `make test`.
+
+### Superseded snapshot recovery
+
+Offline hook fixtures exercise five overlapping checkpoints, one existing link,
+four missing links and a record that never rolls back [historical: 2026-12-23
+local regression run]. Negative controls cover partial fetches, mismatched
+sections, other records, holds, status and index barriers [historical:
+2026-12-23 local regression run].
+
+enforcement: `tests/test_proactive_checkpoint.py::test_superseded_history_drains_one_at_a_time_without_reverting_the_record()`,
+`tests/test_proactive_checkpoint.py::test_supersession_needs_one_complete_record_fetch()`,
+`tests/test_checkpoint_store.py::test_superseded_sections_require_the_whole_current_projection()`
+and `tests/test_checkpoint_store.py::test_supersession_never_skips_a_barrier()` under `make test`.
 
 ### Project findings tests do not publish
 

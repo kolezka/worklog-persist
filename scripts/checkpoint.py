@@ -63,7 +63,7 @@ def daily_fetch(daily, data):
     return 'Daily status confirmed. No further daily write is needed until the next cue.'
 
 
-def fetched(data):
+def fetched(data, *, require_complete=False):
     args = data['tool_input']
     if args.get('resource') != 'document' or not args.get('id'):
         return None
@@ -90,6 +90,10 @@ def fetched(data):
         payload, blocks = decoded
         meta = payload.get('document')
         if payload.get('error') or payload.get('isError') or not isinstance(meta, dict):
+            return None
+        # A page may omit a conflicting section or another Checkpoints heading.
+        if require_complete and (args.get('offset', 0) != 0 or payload.get('nextOffset') is not None
+                                 or meta.get('nextOffset') is not None):
             return None
         body = '\n'.join(blocks) if blocks else meta.get('text')
         # Outline sends an explicit null parent for documents at the collection root.
@@ -213,17 +217,17 @@ def run_hook(data):
             return context(event, f'Checkpoint pending. Ask whether the denied {action} on {target} may proceed. No retry or alternate writer until permitted.')
         return context(event, 'Checkpoint pending. Work outcome is unchanged. Reconcile by reading first when the service recovers; do not replay the write blindly.')
     if event == 'PostToolUse' and action == 'fetch' and entry:
-        doc = fetched(data)
+        doc = fetched(data, require_complete=True)
         index_id = entry['index']['id'] if entry['index'] else None
         if doc and (doc['id'] in (record, index_id) or doc['parentDocumentId'] == record):
-            reason = store.observe(doc)
-            if reason:
-                return context(event, reason)
+            notice = store.observe(doc)
             after = store.entries(record)
             if not after or after[0]['title'] != entry['title']:
-                message = 'Staged checkpoint confirmed in history, task record and any staged Tasks index row.'
+                message = notice or 'Staged checkpoint confirmed in history, task record and any staged Tasks index row.'
                 cue = daily_note(daily, ident['project'], entry, session)
                 return context(event, f'{message} {cue}' if cue else message)
+            if notice:
+                return context(event, notice)
             if after[0]['record_confirmed']:
                 return context(event, 'History and record confirmed. Resume only the pending Tasks index row, then fetch its parent by ID.')
             if not entry['child'] and after[0]['child']:
