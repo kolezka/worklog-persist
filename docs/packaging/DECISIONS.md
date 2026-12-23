@@ -1,7 +1,7 @@
 ---
 block: packaging
 doc: DECISIONS
-verified_against: d308fff
+verified_against: ac465cd
 verified_on: 2026-11-20
 ---
 
