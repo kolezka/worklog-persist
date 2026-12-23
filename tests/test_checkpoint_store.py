@@ -333,6 +333,52 @@ def test_later_status_does_not_acknowledge_an_unverified_earlier_patch():
     assert store.entries() == []
 
 
+def test_superseded_sections_require_the_whole_current_projection(state_home):
+    store = cs.CheckpointStore('scope-a')
+    original = {'Verified facts': 'old', 'Blockers': 'retained'}
+    store.stage(RECORD, T1, 'one', original)
+    store.stage('rec-other', T2, 'other', {'Verified facts': 'unrelated'})
+    store.stage(RECORD, T2, 'two', {'Verified facts': 'intermediate', 'Decisions': 'later only'})
+    store.stage(RECORD, TITLE, BODY, {'Verified facts': 'new'})
+    store.observe(child_doc('one', doc_id='c1', title=T1, url=U1))
+    current = {'Verified facts': 'new', 'Decisions': 'later only', 'Blockers': 'retained'}
+    before = state_file(state_home).read_bytes()
+    for wrong in (
+        record_doc(current, links=(U2,)),
+        record_doc(current, links=(U1,), extra='\n## Verified facts\n\nnew'),
+        record_doc(current, links=(U1,), extra='\n## Checkpoints\n'),
+        record_doc({**current, 'Verified facts': 'unrelated'}, links=(U1,)),
+        record_doc({**current, 'Verified facts': 'intermediate'}, links=(U1,)),
+        record_doc({**current, 'Blockers': 'manual edit'}, links=(U1,)),
+        record_doc({'Verified facts': 'new', 'Blockers': 'retained'}, links=(U1,)),
+        record_doc(current, links=(), extra=f'\n## Related\n\n[cp]({U1})'),
+    ):
+        store.observe(wrong)
+        assert state_file(state_home).read_bytes() == before
+    store.observe(record_doc(current, links=(U1,)))
+    assert [r['title'] for r in store.entries(RECORD)] == [T2, TITLE]
+    assert len(store.entries('rec-other')) == 1
+    assert store.stage(RECORD, T1, 'one', original) is None
+    with pytest.raises(cs.CheckpointConflict):
+        store.stage(RECORD, T1, 'one', current)
+
+
+@pytest.mark.parametrize('barrier', ['held', 'index', 'later-index', 'status', 'other-record'])
+def test_supersession_never_skips_a_barrier(barrier):
+    store = cs.CheckpointStore('scope-a')
+    index = {'id': 'tasks', 'line': '- exact row'}
+    key = 'Status' if barrier == 'status' else 'Verified facts'
+    store.stage(RECORD, T1, 'one', {key: 'old'}, index=index if barrier == 'index' else None)
+    if barrier == 'held':
+        store.hold(RECORD, True)
+    store.stage('other' if barrier == 'other-record' else RECORD, T2, 'two', {key: 'new'},
+                index=index if barrier == 'later-index' else None)
+    store.observe(child_doc('one', doc_id='c1', title=T1, url=U1))
+    before = store.entries()
+    store.observe(record_doc({key: 'new'}, links=(U1, U2)) | {'parentDocumentId': 'tasks'})
+    assert store.entries() == before
+
+
 def test_older_entry_closes_alone_when_newer_is_not_applied():
     store = cs.CheckpointStore("scope-a")
     store.stage(RECORD, T1, "one", {"Status": "first"})

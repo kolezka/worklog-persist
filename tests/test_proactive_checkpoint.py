@@ -210,6 +210,69 @@ def test_collection_root_record_confirms_only_matching_checkpoint(env):
     assert cli(env, 'pending') == [second]
 
 
+def test_superseded_history_drains_one_at_a_time_without_reverting_the_record(env):
+    cli(env, 'watch', RECORD)
+    sections = [
+        {'Objective': 'first', 'Verified facts': 'old', 'Blockers': 'unchanged'},
+        {'Verified facts': 'draft'},
+        {'Objective': 'current', 'Next action': 'check', 'Verified facts': 'merged'},
+        {'Verified facts': 'checked'},
+        {'Decisions': 'retain history', 'Verified facts': 'current'},
+    ]
+    intents = [dict(title=f'2026-11-30 step {i}', body=f'Step {i} history.\n\nRecord: [task](https://example.test/doc/task)',
+                    sections=patch) for i, patch in enumerate(sections)]
+    for intent in intents:
+        cli(env, 'stage', data=intent)
+    current = ('## Objective\n\ncurrent\n\n## Verified facts\n\ncurrent\n\n## Blockers\n\nunchanged\n\n'
+               '## Next action\n\ncheck\n\n## Decisions\n\nretain history\n\n## Checkpoints\n\n')
+    record = dict(id=RECORD, title='task', parentDocumentId=None, url='https://example.test/doc/task')
+    links = []
+    for i, intent in enumerate(intents):
+        url = f'{LINK}-{i}'
+        child = dict(id=f'cp-{i}', parentDocumentId=RECORD, title=intent['title'], url=url, text=intent['body'])
+        # The first history link predates recovery. The others still need to be added.
+        link = f"* [{intent['title']}]({url})"
+        if i == 0:
+            links.insert(0, link)
+            fetch(env, RECORD, dict(record, text=current + link))
+            assert len(cli(env, 'pending')) == 5
+        fetch(env, child['id'], child)
+        if i:
+            message = cue(fetch(env, RECORD, dict(record, text=current + '\n'.join(links))))
+            assert len(cli(env, 'pending')) == len(intents) - i
+            if i < 4:
+                assert 'link only' in message.lower()
+            links.insert(0, link)
+        live = dict(record, text=current + '\n'.join(links))
+        message = cue(fetch(env, RECORD, live))
+        assert [e['title'] for e in cli(env, 'pending')] == [e['title'] for e in intents[i + 1:]]
+        if i < 4:
+            assert 'superseded' in message.lower() and 'Staged checkpoint confirmed' not in message
+        else:
+            assert 'Staged checkpoint confirmed' in message
+        if i == 0:
+            assert 'Daily status' in message
+        assert cli(env, 'stage', data=intent) is None
+        fetch(env, RECORD, live)
+        assert len(cli(env, 'pending')) == len(intents) - i - 1
+
+
+def test_supersession_needs_one_complete_record_fetch(env):
+    cli(env, 'watch', RECORD)
+    cli(env, 'stage', data={'title': TITLE, 'body': VERIFIED, 'sections': {'Verified facts': 'old'}})
+    cli(env, 'stage', data={'title': '2026-11-30 later', 'body': ACCEPTED, 'sections': {'Verified facts': 'new'}})
+    fetch(env, 'history', dict(id='history', url=LINK, title=TITLE, text=VERIFIED, parentDocumentId=RECORD))
+    record = dict(id=RECORD, title='task', parentDocumentId=None, url='https://example.test/doc/task',
+                  text=f'## Verified facts\n\nnew\n\n## Checkpoints\n\n* [history]({LINK})')
+    args = {'resource': 'document', 'id': RECORD}
+    for request, payload in [(args, {'document': record, 'nextOffset': 100}),
+                             (dict(args, offset=100), {'document': record})]:
+        fire(env, 'PostToolUse', 'mcp__outline__fetch', request, [{'type': 'text', 'text': json.dumps(payload)}])
+        assert len(cli(env, 'pending')) == 2
+    fetch(env, RECORD, record)
+    assert len(cli(env, 'pending')) == 1
+
+
 def test_resume_existing_child_then_drain_four_in_order(env):
     cli(env, 'watch', RECORD)
     intents = [{'title': f'2026-11-30 step {i}', 'body': HOME_PATH if i == 0 else f'Step {i}',

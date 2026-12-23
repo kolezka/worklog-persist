@@ -1,7 +1,7 @@
 ---
 block: session-hook
 doc: CONTRACTS
-verified_against: bf94d47
+verified_against: d308fff
 verified_on: 2026-11-20
 ---
 
@@ -260,6 +260,24 @@ enforcement: `scripts/checkpoint_store.py::observe()` at runtime and
 `tests/test_proactive_checkpoint.py::test_collection_root_record_confirms_only_matching_checkpoint()`
 and `tests/test_proactive_checkpoint.py::test_status_change_resumes_only_the_index()`
 in the offline suite.
+
+### Superseded current-state sections
+
+The hook requires an unpaged fetch from offset zero for checkpoint evidence
+(`scripts/checkpoint.py::fetched()`) [inferred]. The store first checks the
+oldest patch as before. If that patch differs, it can confirm history only when
+the same record contains exactly one matching section for every heading in the
+pending snapshot, using the last queued value per heading [inferred]. This
+requires a confirmed child and its link under a single Checkpoints heading;
+no later child is acknowledged by that read [inferred]. Held entries, index
+updates and headings outside `scripts/checkpoint_store.py::SNAPSHOT_SECTIONS`
+exclude this fallback for the record [inferred]. The original intent remains
+the deduplication key and the hook reports supersession, not application of
+an obsolete patch [inferred].
+
+enforcement: `scripts/checkpoint_store.py::_confirm_record()` and
+`scripts/checkpoint.py::run_hook()` at runtime; see the
+[offline controls](../verification/CONTRACTS.md#superseded-snapshot-recovery).
 
 For a status change, stage the Tasks parent ID and exact final row; after record
 confirmation, the entry remains pending until a matching parent fetch, and only

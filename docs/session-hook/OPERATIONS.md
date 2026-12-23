@@ -1,7 +1,7 @@
 ---
 block: session-hook
 doc: OPERATIONS
-verified_against: bf94d47
+verified_against: d308fff
 verified_on: 2026-11-20
 ---
 
@@ -113,6 +113,15 @@ moving to the next entry, as in the
 [checkpoint protocol](../../skills/worklog-persist/SKILL.md#proactive-checkpoint-protocol)
 [verified]. Do not clear the queue or release a permission hold without renewed
 permission [verified].
+
+**The oldest child exists but the record is already newer.** Follow the
+[snapshot recovery contract](CONTRACTS.md#superseded-current-state-sections)
+with a complete fetch by record ID and recheck `pending` after each fetch
+[inferred]. Never restore the old wording. If the hook requests a link only,
+patch just the missing history link and verify the full record, because the
+current sections already match [inferred]. A missing body, conflicting section,
+status or index transition needs separate reconciliation, not a forced receipt
+[inferred].
 
 **Status stays `off` no matter how many times `on` is run.**
 Check `echo $WORKLOG_HOOK_OFF` first. `scripts/persistence-state.sh::"WORKLOG_HOOK_OFF"`
