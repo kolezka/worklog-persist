@@ -1,7 +1,7 @@
 ---
 block: session-hook
 doc: CONTRACTS
-verified_against: 3391e14
+verified_against: bf94d47
 verified_on: 2026-11-20
 ---
 
