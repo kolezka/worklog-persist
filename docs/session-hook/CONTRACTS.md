@@ -1,7 +1,7 @@
 ---
 block: session-hook
 doc: CONTRACTS
-verified_against: 2eef513
+verified_against: 3391e14
 verified_on: 2026-11-20
 ---
 
@@ -248,6 +248,18 @@ enforcement: `tests/test_checkpoint_store.py::test_escaped_star_next_to_code_spa
   `tests/test_checkpoint_store.py::test_escaped_star_outside_code_and_links_normalizes_equal()`
   and `tests/test_checkpoint_store.py::test_escaped_star_in_code_links_or_ambiguous_lines_stays_different()`
   (offline tests).
+
+In the working tree, `scripts/checkpoint.py::fetched()` requires the
+`parentDocumentId` field, accepting a string or an explicit `null` for a
+collection-root document [historical: 2026-12-23 offline hook tests]. A root
+record can confirm its own checkpoint and a root Tasks index can confirm its
+row, but neither can stand in for a child of a specific parent [historical:
+2026-12-23 offline hook tests].
+
+enforcement: `scripts/checkpoint_store.py::observe()` at runtime and
+`tests/test_proactive_checkpoint.py::test_collection_root_record_confirms_only_matching_checkpoint()`
+and `tests/test_proactive_checkpoint.py::test_status_change_resumes_only_the_index()`
+in the offline suite.
 
 For a status change, stage the Tasks parent ID and exact final row; after record
 confirmation, the entry remains pending until a matching parent fetch, and only

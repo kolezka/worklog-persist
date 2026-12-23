@@ -92,8 +92,10 @@ def fetched(data):
         if payload.get('error') or payload.get('isError') or not isinstance(meta, dict):
             return None
         body = '\n'.join(blocks) if blocks else meta.get('text')
+        # Outline sends an explicit null parent for documents at the collection root.
         if (meta.get('id') == args['id'] and isinstance(body, str)
-                and all(isinstance(meta.get(k), str) for k in ('title', 'url', 'parentDocumentId'))):
+                and all(isinstance(meta.get(k), str) for k in ('title', 'url'))
+                and 'parentDocumentId' in meta and isinstance(meta['parentDocumentId'], str | None)):
             return {**meta, 'text': body}
     return None
 
