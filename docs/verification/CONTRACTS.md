@@ -1,7 +1,7 @@
 ---
 block: verification
 doc: CONTRACTS
-verified_against: 2eef513
+verified_against: bf94d47
 verified_on: 2026-11-20
 ---
 
@@ -24,6 +24,16 @@ any `tests/*.sh` file: `Makefile::"Not collected by pytest"` is the comment
 explaining why a shell suite needs a separate target. [verified]
 
 enforcement: `Makefile::test` (target definition)
+
+### Collection-root read-back goes through the registered hook
+
+The offline cases exercise a two-entry queue and both nested and root Tasks
+indexes with an isolated state directory, not a live Outline write
+[historical: 2026-12-23 offline hook tests].
+
+enforcement: `tests/test_proactive_checkpoint.py::test_collection_root_record_confirms_only_matching_checkpoint()`
+and `tests/test_proactive_checkpoint.py::test_status_change_resumes_only_the_index()`
+under `make test`.
 
 ### Project findings tests do not publish
 

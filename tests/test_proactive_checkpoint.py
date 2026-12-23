@@ -189,6 +189,27 @@ def test_child_fetch_requires_identity_and_success(env):
     assert cli(env, 'pending')[0]['child'] == 'history'
 
 
+def test_collection_root_record_confirms_only_matching_checkpoint(env):
+    cli(env, 'watch', RECORD)
+    cli(env, 'stage', data={'title': TITLE, 'body': VERIFIED, 'sections': {'Status': 'active'}})
+    cli(env, 'stage', data={'title': '2026-11-30 next step', 'body': ACCEPTED, 'sections': {}})
+    child = {'id': 'history', 'url': LINK, 'title': TITLE, 'text': VERIFIED}
+    fetch(env, 'history', {**child, 'parentDocumentId': None})
+    assert cli(env, 'pending')[0]['child'] is None
+    fetch(env, 'history', {**child, 'parentDocumentId': RECORD})
+    first, second = cli(env, 'pending')
+    assert first['child'] == 'history'
+
+    record = {'id': RECORD, 'title': 'restart', 'url': 'https://example.test/doc/restart',
+              'text': f'## Status\n\nactive\n\n## Checkpoints\n\n* [restart]({LINK})'}
+    for invalid in (record, {**record, 'parentDocumentId': False},
+                    {**record, 'parentDocumentId': None, 'text': record['text'].replace('active', 'stale')}):
+        fetch(env, RECORD, invalid)
+        assert cli(env, 'pending') == [first, second]
+    fetch(env, RECORD, {**record, 'parentDocumentId': None})
+    assert cli(env, 'pending') == [second]
+
+
 def test_resume_existing_child_then_drain_four_in_order(env):
     cli(env, 'watch', RECORD)
     intents = [{'title': f'2026-11-30 step {i}', 'body': HOME_PATH if i == 0 else f'Step {i}',
@@ -241,7 +262,8 @@ def test_declined_write_is_held_across_sessions_until_reauthorized(env):
     assert not fire(env, 'PreToolUse', tool, create, session='after-denial')
 
 
-def test_status_change_resumes_only_the_index(env):
+@pytest.mark.parametrize('index_parent', ['project', None], ids=['nested', 'collection-root'])
+def test_status_change_resumes_only_the_index(env, index_parent):
     cli(env, 'watch', RECORD)
     row = '* **[restart](/doc/restart)** (doing, 2026-11-30): RPC verified.'
     cli(env, 'stage', data={'title': TITLE, 'body': VERIFIED, 'sections': {'Status': 'active'},
@@ -249,13 +271,15 @@ def test_status_change_resumes_only_the_index(env):
     fetch(env, 'history', {'id': 'history', 'url': LINK, 'title': TITLE, 'text': VERIFIED, 'parentDocumentId': RECORD})
     record = {'id': RECORD, 'url': 'https://example.test/doc/restart', 'title': 'restart', 'parentDocumentId': 'tasks',
               'text': f'## Status\n\nactive\n\n## Checkpoints\n\n* [restart]({LINK})'}
+    fetch(env, RECORD, {**record, 'parentDocumentId': None})
+    assert not cli(env, 'pending')[0]['record_confirmed']
     fetch(env, RECORD, record)
     assert cli(env, 'pending')[0]['record_confirmed']
     tool = 'mcp__outline__update_document'
     assert fire(env, 'PreToolUse', tool, {'id': RECORD})[0]['permissionDecision'] == 'deny'
     assert not fire(env, 'PreToolUse', tool, {'id': 'tasks'})
     fire(env, 'PostToolUseFailure', tool, {'id': 'tasks'}, error='connection reset')
-    index = {'id': 'tasks', 'url': 'https://example.test/doc/tasks', 'title': 'Tasks', 'parentDocumentId': 'project'}
+    index = {'id': 'tasks', 'url': 'https://example.test/doc/tasks', 'title': 'Tasks', 'parentDocumentId': index_parent}
     fetch(env, 'tasks', {**index, 'text': row.replace('doing', 'blocked')})
     assert cli(env, 'pending')[0]['record_confirmed']
     # Outline renders **[slug](url)** as [**slug**](url) on read-back.
