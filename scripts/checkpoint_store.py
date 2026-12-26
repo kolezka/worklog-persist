@@ -67,7 +67,7 @@ class CheckpointConflict(ValueError):
 # Markdown helpers ---------------------------------------------------------
 
 
-HOME_PREFIX = re.compile(r"(?<!\S)\\?~/")
+HOME_PREFIX = re.compile(r"(?<![^\s(])\\?~/")
 BLOCK_FENCE = re.compile(r"^( *)(`{3,}|~{3,})(.*)$")
 
 

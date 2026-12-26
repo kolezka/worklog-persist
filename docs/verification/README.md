@@ -1,7 +1,7 @@
 ---
 block: verification
 doc: README
-verified_against: ac465cd
+verified_against: 995a403
 verified_on: 2026-11-20
 owns: [tests/]
 depends_on: [packaging, session-hook, persistence-protocol]
