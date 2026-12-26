@@ -936,6 +936,7 @@ def test_outline_handoff_rendering_confirms_child():
 @pytest.mark.parametrize(("staged", "observed"), [
     ("Path ~/a and `code`.", "Path \\~/a and `code`."),
     ("Run `cd ~/a` in ~/b.", "Run `cd ~/a` in \\~/b."),
+    ("Copy (~/.a/b) and `code`.", "Copy (\\~/.a/b) and `code`."),
     ("Steps:\n1. one\n2. two", "Steps:\n\n\n1. one\n2. two"),
     ("- a\nmore of a\n- b", "* a more of a\n* b"),
     ("1. a\nmore of a", "1. a more of a"),
@@ -947,6 +948,7 @@ def test_outline_prose_rendering_normalizes_equal(staged, observed):
 @pytest.mark.parametrize(("staged", "observed"), [
     ("Run `cd ~/a` now.", "Run `cd \\~/a` now."),  # an escape inside a code span is a real change
     ("Path ~/a and `code`.", "Path \\~/b and `code`."),  # changed path
+    ("Copy (~/a) and `code`.", "Copy (\\~/b) and `code`."),  # changed path in parentheses
     ("Path ~/a and ` open span.", "Path \\~/a and ` open span."),  # unbalanced backtick
     ("Intro\n2. x", "Intro\n\n2. x"),  # only a list starting at 1 interrupts a paragraph
     ("- a\n# Heading", "* a # Heading"),  # a heading is not a lazy continuation

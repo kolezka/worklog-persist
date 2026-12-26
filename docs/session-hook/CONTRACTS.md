@@ -226,6 +226,8 @@ enforcement: `tests/test_checkpoint_store.py::test_outline_list_markers_and_star
 In the working tree, the `\~/` fold also applies in a paragraph with code spans,
 outside each same-line span; a backtick left unpaired on a line keeps the
 paragraph literal, and an escape inside a span stays a difference [assumption].
+The prefix also counts right after an opening parenthesis, as in `(~/dir)`;
+a link destination stays literal.
 An ordered list that starts at `1.` and interrupts a paragraph gets the same
 blank-line fold as a bullet list. Inside a list, an unindented line that is not
 an item, heading, quote, table row or rule joins the item before it with a
